@@ -419,6 +419,7 @@ const view=$('#view'), crumb=$('#crumb');
 const DAYS_AR={Sunday:'الأحد',Monday:'الاتنين',Tuesday:'التلات',Wednesday:'الأربع',Thursday:'الخميس',Friday:'الجمعة',Saturday:'السبت'};
 const STAGE_AR={'Prep 1':'أولى إعدادي','Prep 2':'تانية إعدادي','Prep 3':'تالتة إعدادي','Sec 1':'أولى ثانوي','Primary 6':'سادسة ابتدائي'};
 const stageAr=s=>STAGE_AR[s]||s||'';
+const DAY_ORDER={Sunday:0,Monday:1,Tuesday:2,Wednesday:3,Thursday:4,Friday:5,Saturday:6};
 const S={students:[],groups:[],followups:[],gm:new Map(),sm:new Map(),byGroup:new Map(),byStudent:new Map()};
 
 /* ---------- helpers ---------- */
@@ -961,7 +962,8 @@ function viewSessionPicker(){
   const today=todayName();
   const todays=S.groups.filter(g=>g.Day===today)
     .sort((a,b)=>timeSort(a)-timeSort(b) || String(a.GroupName||'').localeCompare(String(b.GroupName||''),'ar'));
-  const others=S.groups.filter(g=>g.Day!==today);
+  const others=S.groups.filter(g=>g.Day!==today)
+    .sort((a,b)=>(DAY_ORDER[a.Day]??9)-(DAY_ORDER[b.Day]??9) || timeSort(a)-timeSort(b) || String(a.GroupName||'').localeCompare(String(b.GroupName||''),'ar'));
   const head=`<div class="page-head"><div><h1 class="page-title">اختار المجموعة</h1><div class="page-sub">سجّل حضور ودرجات حصة واحدة بضغطة لكل طالب</div></div></div>`;
   let body;
   if(!todays.length){
@@ -1207,7 +1209,6 @@ document.addEventListener('click',e=>{
 boot();
 
 /* ---------- نقل طالب لمجموعة تانية ---------- */
-const DAY_ORDER={Sunday:0,Monday:1,Tuesday:2,Wednesday:3,Thursday:4,Friday:5,Saturday:6};
 function closePick(){ const p=$('#pick'); if(p) p.hidden=true; }
 function transferCandidates(s){
   return S.groups.filter(g=>g.GroupID!==s.GroupID && (g.Stage||'')===(s.Stage||''))
