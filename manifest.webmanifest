@@ -1,0 +1,27 @@
+{
+  "name": "Infinity Hub - إدارة المجموعات",
+  "short_name": "Infinity Hub",
+  "description": "حضور ودرجات ومدفوعات مجموعات The Infinity Series",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index.html#/groups",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4ef",
+  "theme_color": "#1e4d42",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
