@@ -2037,16 +2037,70 @@ function viewArchive(id){
     });
   });
 }
-async function renameGroup(gid){
+function dayFromName(name){
+  const m=/^\s*(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/i.exec(name||'');
+  if(!m) return '';
+  const k=m[1].toLowerCase();
+  return DAY_KEYS.find(d=>d.toLowerCase()===k)||'';
+}
+function timeFromName(name){
+  const m=/^(\w+)\s+(\d{1,2})\s*(a\.?m|p\.?m)/i.exec((name||'').trim());
+  if(!m) return null;
+  return {h:String((+m[2])%12===0?12:(+m[2])%12), ap:/p/i.test(m[3])?'p.m':'a.m'};
+}
+function openEditGroup(gid){
   const g=S.gm.get(gid); if(!g) return;
-  const v=prompt('اسم المجموعة الجديد:', g.GroupName||'');
-  if(!v || v.trim()===g.GroupName) return;
-  g.GroupName=v.trim();
+  const stages=[...new Set([...Object.keys(STAGE_AR), ...S.groups.map(x=>x.Stage).filter(Boolean)])];
+  const dayOpts=DAY_KEYS.map(d=>`<option value="${d}" ${d===g.Day?'selected':''}>${DAYS_AR[d]}</option>`).join('');
+  const hourOpts=Array.from({length:12},(_,i)=>i+1).map(h=>`<option value="${h}">${h}</option>`).join('');
+  const stageOpts=stages.map(st=>`<option value="${esc(st)}" ${st===g.Stage?'selected':''}>${esc(stageAr(st))}</option>`).join('');
+  const tp=timeFromName(g.GroupName)||{h:'',ap:'p.m'};
+  showForm({
+    title:'تعديل المجموعة',
+    hint:'لو غيّرت اليوم أو الوقت، الترتيب في «تسجيل حصة» بيتغيّر معاهم.',
+    label:'حفظ',
+    body:`
+      <div class="field"><label>اسم المجموعة</label><input id="f-gname" type="text" value="${esc(g.GroupName||'')}"></div>
+      <div class="field"><label>المرحلة</label><select id="f-stage">${stageOpts}</select></div>
+      <div class="field"><label>اليوم</label><select id="f-day">${dayOpts}</select></div>
+      <div class="field"><label>الوقت</label>
+        <div class="grid2" style="gap:8px">
+          <select id="f-hour">${hourOpts}</select>
+          <select id="f-ampm"><option value="p.m" ${tp.ap==='p.m'?'selected':''}>م</option><option value="a.m" ${tp.ap==='a.m'?'selected':''}>ص</option></select>
+        </div>
+      </div>
+      <div class="field"><label>سعر المجموعة (ج)</label><input id="f-price" type="number" inputmode="numeric" value="${esc(String(g.Price||groupPrice(gid)||''))}"></div>
+      <div class="field"><label>لينك جروب واتساب</label><input id="f-walink" class="wainput" type="text" dir="ltr" value="${esc(g.WhatsAppLink||'')}" placeholder="https://chat.whatsapp.com/..."></div>`
+  });
+  if(tp.h) $('#f-hour').value=tp.h;
+  const sync=()=>{
+    const box=$('#f-gname');
+    if(!dayFromName(box.value)) return;   /* اسم مخصّص — مانلمسوش */
+    box.value=$('#f-day').value+' '+$('#f-hour').value+' '+$('#f-ampm').value;
+  };
+  ['#f-day','#f-hour','#f-ampm'].forEach(sel=>{ const el=$(sel); if(el) el.onchange=sync; });
+  formSave=()=>saveEditGroup(gid);
+}
+async function saveEditGroup(gid){
+  const g=S.gm.get(gid); if(!g) return;
+  const name=($('#f-gname').value||'').trim();
+  if(!name){ toast('اكتب اسم المجموعة'); return; }
+  let day=$('#f-day').value||g.Day||'';
+  const nmDay=dayFromName(name);
+  if(nmDay) day=nmDay;
+  g.GroupName=name;
+  g.Day=day;
+  g.Stage=$('#f-stage').value||g.Stage||'';
+  const price=String($('#f-price').value||'').replace(/[^\d.]/g,'');
+  g.Price=price;
+  g.WhatsAppLink=cleanWaLink($('#f-walink').value);
   await DB.put('groups',g);
   await loadAll();
-  toast('اتغيّر اسم المجموعة');
+  closeForm();
+  toast('اتحدّثت «'+name+'» — '+DAYS_AR[day]);
   route();
 }
+async function renameGroup(gid){ return openEditGroup(gid); }
 function deleteGroup(gid){
   const g=S.gm.get(gid); if(!g) return;
   const studs=groupStudents(gid);
