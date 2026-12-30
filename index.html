@@ -204,6 +204,13 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   opacity:0;pointer-events:none;transition:.2s;z-index:60;max-width:92vw;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* session picker split */
+.divider{display:flex;align-items:center;gap:10px;margin:16px 2px 11px}
+.divider:before,.divider:after{content:'';flex:1;height:1px;background:var(--pine-line)}
+.divider span{font-size:11px;font-weight:700;color:var(--pine);background:var(--pine-soft);
+  border:1px solid var(--pine-line);border-radius:99px;padding:3px 11px}
+.noteline{font-size:11.5px;color:var(--muted);margin:2px 3px 10px}
+
 /* sheet */
 .sheet-wrap{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-end;justify-content:center}
 .sheet-wrap[hidden]{display:none}
@@ -929,95 +936,45 @@ async function finishSave(){
 }
 
 /* ---------- session picker ---------- */
-function viewSessionPicker(){
-  setTab('session'); setCrumb('تسجيل حصة');
-  const last=localStorage.getItem('infinity.lastGroup')||'';
-  const rows=S.groups.map(g=>{
-    const n=groupStudents(g.GroupID).length;
-    const lastS=groupLastSession(g.GroupID);
-    return `<a class="card gcard" href="#/s/${g.GroupID}">
+const DAY_KEYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+function todayName(){ return DAY_KEYS[new Date().getDay()]; }
+function timeSort(g){
+  const m=/^(\w+)\s+(\d{1,2})\s*(a\.m|p\.m)/i.exec((g&&g.GroupName)||'');
+  if(!m) return 24*60;
+  let h=(+m[2])%12; if(/p/i.test(m[3])) h+=12;
+  return h*60+(+m[1]||0);
+}
+function sessionRow(g,last){
+  const n=groupStudents(g.GroupID).length;
+  const lastS=groupLastSession(g.GroupID);
+  return `<a class="card gcard" href="#/s/${g.GroupID}">
       <div class="gmain">
         <div class="gname">${esc(g.GroupName)} ${last&&last===g.GroupID?'<span class="pill gold">آخر مجموعة</span>':''}</div>
         <div class="gmeta"><span>${icon('cal')}${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))}</span><span>${icon('user')}${n} طالب</span>${lastS?`<span>آخر حصة ${fmtDate(lastS)}</span>`:''}</div>
       </div>
       <div class="gcount"><b>${n}</b><small>طالب</small></div>
     </a>`;
-  }).join('');
-  view.innerHTML=`<div class="page-head"><div><h1 class="page-title">اختار المجموعة</h1><div class="page-sub">سجّل حضور ودرجات حصة واحدة بضغطة لكل طالب</div></div></div><div class="list">${rows}</div>`;
 }
-
-/* ---------- student ---------- */
-function viewStudent(sid){
-  setTab('groups');
-  const s=S.sm.get(sid);
-  if(!s){ view.innerHTML='<div class="empty">الطالب غير موجود</div>'; return; }
-  const g=groupOf(s);
-  setCrumb(s.StudentName);
-  const st=studentStats(sid);
-  const recent=[...st.fu].reverse();
-  const lastScores=st.scores.slice(-8).reverse();
-  const notes=[];
-  if(s.Note) notes.push({d:'',t:s.Note});
-  recent.forEach(f=>{ if(f.Notes) notes.push({d:f.SessionDate,t:f.Notes}); });
-  const uniq=[]; const seen=new Set();
-  notes.forEach(n=>{ if(!seen.has(n.t)){ seen.add(n.t); uniq.push(n); } });
-  const mx=st.scores.length? Math.max(...st.scores.map(f=>+f.MaxScore||20)) : 20;
-  view.innerHTML=`
-    <div class="hero">
-      <h1>${esc(s.StudentName)}</h1>
-      <div class="sub">${esc(stageAr(s.Stage))} · ${esc(g.GroupName||'')} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))}</div>
-      <button class="herobtn" data-xfer="${s.StudentID}">${icon('swap')}نقل لمجموعة</button>
-      <div class="chips">
-        ${badges(s)}
-        <span class="pill">${s.StudentStatus==='Active'?'نشط':esc(s.StudentStatus)}</span>
-        <span class="pill">${planAr(s)}</span>
-        <span class="pill">${st.monthly? money(s.SubscriptionAmount)+' ج / شهر' : money(s.SubscriptionAmount)+' ج / حصة'}</span>
-      </div>
-    </div>
-    <div class="stats" style="margin-top:10px">
-      <div class="stat ${st.rate!=null&&st.rate<70?'bad':''}"><div class="k">الحضور · ${st.attended} من ${st.counted}</div><div class="v">${st.rate==null?'—':st.rate+'<small>%</small>'}</div></div>
-      <div class="stat"><div class="k">متوسط الدرجات</div>${st.avg==null?'<div class="v" style="font-size:13px;font-weight:600">لا يوجد امتحان</div>':`<div class="v">${st.avg.toFixed(1)}<small> من ${mx}</small></div>`}</div>
-      <div class="stat"><div class="k">مدفوع</div><div class="v">${money(st.paid)}<small> ج</small></div></div>
-      <div class="stat ${st.due?'bad':''}"><div class="k">متأخرات · ${st.dueCount} ${st.monthly?'شهر':'حصة'}</div><div class="v">${money(st.due)}<small> ج</small></div></div>
-    </div>
-    ${(()=>{const gp=groupPrice(s.GroupID); const mine=+s.SubscriptionAmount||0;
-        if(!gp||gp<=mine) return `<div class="card tight" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="lbl">المبلغ المتفق عليه</span><b>${money(mine)} ج ${st.monthly?'/ شهر':'/ حصة'}</b><button class="btn sm btn-ghost" data-editamt="${s.StudentID}">تعديل</button></div>`;
-        return `<div class="card">
-          <div class="kv"><span class="lbl">سعر المجموعة</span><b>${money(gp)} ج ${st.monthly?'/ شهر':'/ حصة'}</b></div>
-          <div class="kv"><span class="lbl">المتفق عليه مع الطالب</span><b>${money(mine)} ج</b></div>
-          <div class="kv"><span class="lbl">الفرق (خصم)</span><b style="color:var(--pine)">${money(gp-mine)} ج</b></div>
-          <button class="btn sm btn-ghost" style="margin-top:9px" data-editamt="${s.StudentID}">تعديل المبلغ</button>
-        </div>`;})()}
-    <div class="section"><span class="dot"></span><h2>واتساب ولي الأمر</h2></div>
-    <div class="card">
-      <div class="kv"><span class="lbl">الرقم في الملف</span><b dir="ltr">${esc(s.ParentPhone||'—')}</b></div>
-      ${waComplete(s.ParentPhone)?'':'<div class="tiny" style="color:#8a6420;margin-top:7px">الرقم ناقص في الملف الأصلي — راجعه قبل الإرسال.</div>'}
-      <button class="btn btn-block" style="margin-top:11px" data-wa-kind="report" data-sid="${sid}">${icon('wa')}رسالة واتساب لولي الأمر</button>
-      <div class="tiny mut" style="margin-top:8px">تقرير الحصة: الحضور والواجب والدرجة وحالة الدفع — بتراجعها قبل الإرسال. الرسالة من غير أي مبالغ فلوس.</div>
-    </div>
-    <div class="section"><span class="dot"></span><h2>آخر الدرجات</h2><span class="count">${st.scores.length} امتحان</span></div>
-    <div class="card">
-      ${lastScores.length? lastScores.map(f=>{ const m=+f.MaxScore||20; const p=Math.max(0,Math.min(100,(+f.ExamScore/m)*100));
-        return `<div class="scoreline"><span class="d">${fmtDate(f.SessionDate)}</span><span class="bar"><i style="width:${p}%"></i></span><span class="n" dir="ltr">${esc(f.ExamScore)}/${m}</span></div>`;}).join('')
-        :'<div class="empty">لا يوجد امتحان</div>'}
-    </div>
-    <div class="section"><span class="dot"></span><h2>آخر الحصص</h2></div>
-    <div class="card">
-      ${recent.slice(0,8).map(f=>{
-        const a=f.AttendanceStatus;
-        const chip=a==='Present'?'<span class="pill ok">حاضر</span>':a==='Absent'?'<span class="pill red">غايب</span>':a==='Late'?'<span class="pill amber">متأخر</span>':'<span class="pill grey">—</span>';
-        return `<div class="kv"><span>${chip} <span class="mut tiny">${fmtDateFull(f.SessionDate)}</span></span>
-          <b dir="ltr">${f.ExamScore!==''?esc(f.ExamScore)+'/'+esc(f.MaxScore||20):'—'}</b></div>`;
-      }).join('')||'<div class="empty">مفيش حصص مسجلة</div>'}
-    </div>
-    <div class="section"><span class="dot"></span><h2>ملاحظات</h2></div>
-    <div class="card">${uniq.length? uniq.slice(0,6).map(n=>`<div class="kv"><span class="lbl">${n.d?fmtDateFull(n.d):'ملاحظة الطالب'}</span><b style="font-weight:600;text-align:left;max-width:60%">${esc(n.t)}</b></div>`).join('') : '<div class="empty">مفيش ملاحظات</div>'}</div>
-  `;
+function viewSessionPicker(){
+  setTab('session'); setCrumb('تسجيل حصة');
+  const last=localStorage.getItem('infinity.lastGroup')||'';
+  const today=todayName();
+  const todays=S.groups.filter(g=>g.Day===today)
+    .sort((a,b)=>timeSort(a)-timeSort(b) || String(a.GroupName||'').localeCompare(String(b.GroupName||''),'ar'));
+  const others=S.groups.filter(g=>g.Day!==today);
+  const head=`<div class="page-head"><div><h1 class="page-title">اختار المجموعة</h1><div class="page-sub">سجّل حضور ودرجات حصة واحدة بضغطة لكل طالب</div></div></div>`;
+  let body;
+  if(!todays.length){
+    body=`<div class="noteline">مفيش حصص النهاردة</div><div class="list">${others.map(g=>sessionRow(g,last)).join('')}</div>`;
+  } else {
+    const secToday=`<div class="section"><span class="dot"></span><h2>حصص النهاردة</h2><span class="count">${todays.length} ${todays.length===1?'مجموعة':'مجموعات'}</span></div>`;
+    const listToday=`<div class="list">${todays.map(g=>sessionRow(g,last)).join('')}</div>`;
+    const sep=others.length? `<div class="divider"><span>باقى المجموعات</span></div>` : '';
+    const listOthers=others.length? `<div class="list">${others.map(g=>sessionRow(g,last)).join('')}</div>` : '';
+    body=secToday+listToday+sep+listOthers;
+  }
+  view.innerHTML=head+body;
 }
-document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-wa-kind]');
-  if(b){ const s=S.sm.get(b.dataset.sid); if(s) openWa(s,e); }
-});
 
 /* ---------- reports ---------- */
 function viewReportPicker(){
