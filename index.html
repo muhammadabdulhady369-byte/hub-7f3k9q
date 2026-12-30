@@ -223,6 +223,13 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .msgbox{background:#f8f7f2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13.5px;white-space:pre-wrap;max-height:38vh;overflow:auto;direction:rtl;unicode-bidi:plaintext;text-align:right}
 .sheet-actions{display:flex;gap:9px;margin-top:13px;position:sticky;bottom:0;background:#fff;padding-top:10px;padding-bottom:2px;z-index:2}
 .sheet-actions .btn{flex:1}
+.formbody{max-height:56vh;overflow:auto;padding-bottom:2px}
+.field{margin-bottom:10px}
+.field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
+.field input,.field select{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 11px;
+  font-size:13.5px;background:#fff;font-family:inherit;color:var(--ink)}
+.field input:focus,.field select:focus{outline:none;border-color:var(--pine-line);box-shadow:0 0 0 3px rgba(30,77,66,.07)}
+
 .wainput{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:13px;
   background:#fff;text-align:left;direction:ltr;font-family:inherit;color:var(--ink)}
 .wainput:focus{outline:none;border-color:var(--pine-line);box-shadow:0 0 0 3px rgba(30,77,66,.07)}
@@ -297,6 +304,20 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div id="pick-list" class="xlist"></div>
     <div class="sheet-actions">
       <button class="btn btn-ghost" data-pickclose="1">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="formdlg" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop" data-formclose="1"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grab"></div>
+    <h3 id="form-title"></h3>
+    <p class="sheet-hint" id="form-hint"></p>
+    <div id="form-body" class="formbody"></div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" data-formclose="1">إلغاء</button>
+      <button class="btn" id="form-save">إضافة</button>
     </div>
   </div>
 </div>
@@ -524,6 +545,7 @@ function icon(name){
     down:'<svg viewBox="0 0 24 24"><path d="M12 3v13M7 12l5 5 5-5M4 21h16"/></svg>',
     up:'<svg viewBox="0 0 24 24"><path d="M12 21V8M7 12l5-5 5 5M4 3h16"/></svg>',
     back:'<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     swap:'<svg viewBox="0 0 24 24"><path d="M4 8h12M13 4l3 4-3 4"/><path d="M20 16H8M11 12l-3 4 3 4"/></svg>'
   };
   return p[name]||'';
@@ -593,6 +615,8 @@ function sessionEntries(gid,dateISO){
   return out;
 }
 function groupPrice(gid){
+  const g=S.gm.get(gid);
+  if(g && +g.Price>0) return +g.Price;
   const studs=groupStudents(gid);
   const c={};
   studs.forEach(s=>{ const a=+s.SubscriptionAmount||0; if(a>0) c[a]=(c[a]||0)+1; });
@@ -732,6 +756,7 @@ function viewGroups(){
       <h1 class="page-title">المجموعات</h1>
       <div class="page-sub">${S.groups.length} مجموعة · ${S.students.length} طالب · ${S.followups.length} سجل متابعة</div>
     </div>
+    <button class="btn btn-block" style="margin-bottom:11px" data-newgroup="1">${icon('plus')}مجموعة جديدة</button>
     <div class="list">${rows||'<div class="empty">لا توجد مجموعات</div>'}</div>`;
 }
 
@@ -766,6 +791,7 @@ function viewGroup(gid){
     </div>
     ${nx?`<div class="card tight" style="display:flex;align-items:center;gap:9px;margin-top:10px"><span class="pill gold">الحصة الجاية</span><b>${DAYS_AR[g.Day]} ${fmtDateFull(toISO(nx))}</b><span class="mut tiny">${esc(timeLabel(g))}</span></div>`:''}
     <div class="section"><span class="dot"></span><h2>الطلاب</h2><span class="count">${studs.length}</span></div>
+    <button class="btn btn-block" style="margin-bottom:10px" data-newstudent="${gid}">${icon('plus')}طالب جديد</button>
     <div class="searchbar">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <input id="gsearch" type="search" placeholder="دوّر على طالب بالاسم" autocomplete="off">
@@ -1254,7 +1280,7 @@ async function doExport(kind){
   } else if(kind==='followups'){
     download('infinity-followups-'+stamp+'.csv', csvText(S.followups,['FollowUpID','StudentID','SessionDate','AttendanceStatus','AttendedGroupID','ExamScore','HomeworkStatus','AmountDue','PaymentStatus','Notes','SessionNumber','MaxScore']),'text/csv;charset=utf-8');
   } else if(kind==='groups'){
-    download('infinity-groups-'+stamp+'.csv', csvText(S.groups,['GroupID','GroupName','Stage','Day','Time','WhatsAppLink']),'text/csv;charset=utf-8');
+    download('infinity-groups-'+stamp+'.csv', csvText(S.groups,['GroupID','GroupName','Stage','Day','Time','WhatsAppLink','Price']),'text/csv;charset=utf-8');
   } else {
     const data=await DB.dump();
     download('infinity-backup-'+stamp+'.json', JSON.stringify(data,null,1),'application/json');
@@ -1326,6 +1352,10 @@ document.addEventListener('click',e=>{
     setTimeout(()=>{ if(document.visibilityState==='visible') location.href=link; },1500);
     return;
   }
+  if(e.target.closest('[data-newgroup]')){ openNewGroup(); return; }
+  const ns=e.target.closest('[data-newstudent]'); if(ns){ openNewStudent(ns.dataset.newstudent); return; }
+  if(e.target.closest('[data-formclose]')){ closeForm(); return; }
+  if(e.target.closest('#form-save')){ formSave(); return; }
   const wl=e.target.closest('[data-walink]'); if(wl){ openWaLink(wl.dataset.walink); return; }
   if(e.target.closest('[data-waclose]')){ closeWaLink(); return; }
   if(e.target.closest('[data-wadel]')){ deleteWaLink(); return; }
@@ -1335,6 +1365,115 @@ document.addEventListener('click',e=>{
   if(e.target.closest('[data-pickclose]')) closePick();
 });
 boot();
+
+/* ---------- إضافة مجموعة / طالب جديد ---------- */
+function newId(taken){
+  let id='',guard=0;
+  do{
+    const a=new Uint8Array(4);
+    if(window.crypto&&crypto.getRandomValues) crypto.getRandomValues(a);
+    else for(let i=0;i<4;i++) a[i]=Math.floor(Math.random()*256);
+    id=[...a].map(b=>b.toString(16).padStart(2,'0')).join('');
+    guard++;
+  }while(taken&&taken.has(id)&&guard<200);
+  return id;
+}
+function closeForm(){ const d=$('#formdlg'); if(d) d.hidden=true; }
+function showForm({title,hint,body,label}){
+  $('#form-title').textContent=title||'';
+  $('#form-hint').textContent=hint||'';
+  $('#form-body').innerHTML=body||'';
+  $('#form-save').textContent=label||'إضافة';
+  $('#formdlg').hidden=false;
+}
+let formSave=()=>{};
+function openNewGroup(){
+  const stages=[...new Set([...Object.keys(STAGE_AR), ...S.groups.map(g=>g.Stage).filter(Boolean)])];
+  const dayOpts=DAY_KEYS.map(d=>`<option value="${d}">${DAYS_AR[d]}</option>`).join('');
+  const hourOpts=Array.from({length:12},(_,i)=>i+1).map(h=>`<option value="${h}">${h}</option>`).join('');
+  const stageOpts=stages.map(st=>`<option value="${esc(st)}">${esc(stageAr(st))}</option>`).join('');
+  showForm({
+    title:'مجموعة جديدة',
+    hint:'المرحلة واليوم والوقت مطلوبين — الاسم بيتولد تلقائي وتقدر تعدّله.',
+    label:'إضافة',
+    body:`
+      <div class="field"><label>المرحلة</label><select id="f-stage">${stageOpts}</select></div>
+      <div class="field"><label>اليوم</label><select id="f-day">${dayOpts}</select></div>
+      <div class="field"><label>الوقت</label>
+        <div class="grid2" style="gap:8px">
+          <select id="f-hour">${hourOpts}</select>
+          <select id="f-ampm"><option value="p.m">م</option><option value="a.m">ص</option></select>
+        </div>
+      </div>
+      <div class="field"><label>اسم المجموعة</label><input id="f-gname" type="text" value=""></div>
+      <div class="field"><label>سعر المجموعة (ج)</label><input id="f-price" type="number" inputmode="numeric" value="80"></div>
+      <div class="field"><label>لينك جروب واتساب (اختياري)</label><input id="f-walink" class="wainput" type="text" dir="ltr" placeholder="https://chat.whatsapp.com/..." autocomplete="off"></div>`
+  });
+  const sync=()=>{
+    const n=$('#f-day').value+' '+$('#f-hour').value+' '+$('#f-ampm').value;
+    const box=$('#f-gname');
+    if(!box.dataset.edited) box.value=n;
+  };
+  ['#f-day','#f-hour','#f-ampm'].forEach(sel=>{ const el=$(sel); if(el) el.onchange=sync; });
+  const box=$('#f-gname'); if(box){ box.oninput=()=>{ box.dataset.edited='1'; }; }
+  sync();
+  formSave=saveNewGroup;
+}
+async function saveNewGroup(){
+  const stage=$('#f-stage').value, day=$('#f-day').value;
+  const h=$('#f-hour').value, ap=$('#f-ampm').value;
+  if(!stage){ toast('اختار المرحلة'); return; }
+  if(!day||!h){ toast('اختار اليوم والوقت'); return; }
+  let name=($('#f-gname').value||'').trim();
+  if(!name) name=day+' '+h+' '+ap;
+  const price=String($('#f-price').value||'').replace(/[^\d.]/g,'');
+  const link=cleanWaLink($('#f-walink').value);
+  const taken=new Set(S.groups.map(g=>g.GroupID));
+  const g={GroupID:newId(taken), GroupName:name, Stage:stage, Day:day,
+           Time:new Date().toTimeString().slice(0,8), WhatsAppLink:link, Price:price};
+  await DB.put('groups',g);
+  await loadAll();
+  closeForm();
+  toast('اتضافت مجموعة «'+name+'»');
+  location.hash='#/g/'+g.GroupID; route();
+}
+function openNewStudent(gid){
+  const g=S.gm.get(gid)||{};
+  const gp=groupPrice(gid);
+  const def=(g.Price&&+g.Price)||gp||80;
+  showForm({
+    title:'طالب جديد · '+(g.GroupName||''),
+    hint:'الاسم مطلوب — الباقي اختياري.',
+    label:'إضافة',
+    body:`
+      <div class="field"><label>اسم الطالب</label><input id="f-sname" type="text" placeholder="الاسم زي ما هو" autocomplete="off"></div>
+      <div class="field"><label>رقم الموبايل (اختياري)</label><input id="f-phone" type="tel" dir="ltr" placeholder="+20 10 12345678" autocomplete="off"><div class="tiny" id="f-phonewarn" style="display:none;color:#8a6420;margin-top:5px">الرقم ناقص — راجعه قبل الإرسال.</div></div>
+      <div class="field"><label>الباقة</label><select id="f-plan"><option value="Per Session">بالحصة</option><option value="Monthly">شهري</option></select></div>
+      <div class="field"><label>المبلغ المتفق عليه (ج)</label><input id="f-amt" type="number" inputmode="numeric" value="${esc(String(def))}"></div>
+      <div class="field"><label>ملاحظة (اختياري)</label><input id="f-note" type="text" placeholder="خصم / توأم / أي ملاحظة"></div>`
+  });
+  const ph=$('#f-phone');
+  if(ph) ph.oninput=()=>{ const w=$('#f-phonewarn'); if(w) w.style.display=(ph.value.trim()&&!waComplete(ph.value))?'':'none'; };
+  formSave=()=>saveNewStudent(gid,def);
+}
+async function saveNewStudent(gid,def){
+  const name=($('#f-sname').value||'').trim();
+  if(!name){ toast('اكتب اسم الطالب'); return; }
+  const g=S.gm.get(gid)||{};
+  const phone=($('#f-phone').value||'').trim();
+  const plan=$('#f-plan').value==='Monthly'? 'Monthly':'Per Session';
+  const amt=String($('#f-amt').value||'').replace(/[^\d.]/g,'') || String(def||'');
+  const note=($('#f-note').value||'').trim();
+  const taken=new Set(S.students.map(s=>s.StudentID));
+  const s={StudentID:newId(taken), StudentName:name, StudentStatus:'Active', Stage:g.Stage||'',
+           GroupID:gid, ParentPhone:phone, PaymentPlan:plan, SubscriptionAmount:amt,
+           RegistrationDate:toISO(new Date()), Note:note};
+  await DB.put('students',s);
+  await loadAll();
+  closeForm();
+  toast('اتضاف '+name);
+  route();
+}
 
 /* ---------- لينك جروب واتساب للمجموعة ---------- */
 let waTarget='';
@@ -1492,7 +1631,7 @@ function normaliseTables(t){
     RegistrationDate:r.RegistrationDate||'', Note:r.Note||''}));
   (t.groups||[]).forEach(r=>out.groups.push({
     GroupID:r.GroupID||'', GroupName:r.GroupName||'', Stage:r.Stage||'', Day:r.Day||'',
-    Time:r.Time||'', WhatsAppLink:r.WhatsAppLink||''}));
+    Time:r.Time||'', WhatsAppLink:r.WhatsAppLink||'', Price:r.Price||''}));
   (t.followups||[]).forEach(r=>out.followups.push({
     FollowUpID:r.FollowUpID||'', StudentID:r.StudentID||'', SessionDate:r.SessionDate||'',
     AttendanceStatus:r.AttendanceStatus||'', AttendedGroupID:r.AttendedGroupID||'',
