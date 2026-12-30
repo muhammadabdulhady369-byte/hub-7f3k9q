@@ -559,22 +559,38 @@ function showSheet({title,hint,message,sendHref}){
 function closeSheet(){ $('#sheet').hidden=true; }
 document.addEventListener('click',e=>{ if(e.target.closest('[data-close]')) closeSheet(); });
 
+function sessionIndexInMonth(student,dateISO){
+  const d=dateISO||''; if(!d) return 0;
+  const ym=d.slice(0,7);
+  const dates=new Set();
+  groupStudents(student.GroupID).forEach(x=>studentFollowups(x.StudentID).forEach(f=>{
+    const fd=isoOf(f.SessionDate); if(fd && fd.slice(0,7)===ym) dates.add(fd);
+  }));
+  const arr=[...dates].sort();
+  const i=arr.indexOf(d);
+  return i>=0? i+1 : 0;
+}
 function waFor(student){
   const g=groupOf(student), st=studentStats(student.StudentID);
   const rec=st.last||{};
   const L=window.INFINITY_LABELS||{attendance:{},homework:{},payment:{}};
   const att=L.attendance[rec.AttendanceStatus]||'لم يُسجَّل';
   const hw=L.homework[rec.HomeworkStatus]||'لم يُسجَّل';
-  const plan=st.monthly? ('شهري — '+money(st.monthlyAmount)+' ج في الشهر')
+  const plan=st.monthly? 'باقة شهرية'
                        : ('بالحصة — '+money(student.SubscriptionAmount)+' ج في الحصة');
   const paidNow=rec.PaymentStatus==='Paid';
-  const mn=monthName(isoOf(rec.SessionDate).slice(0,7));
-  const pay=st.monthly? (paidNow? ('مدفوع — شهر '+mn) : ('لم يُدفع شهر '+mn))
-                      : (paidNow? 'مدفوع' : (L.payment.unpaid||'لم يُدفع'));
+  const recDate=isoOf(rec.SessionDate);
+  const idx=sessionIndexInMonth(student,recDate);
+  const renewal=st.monthly && idx>0 && idx%4===0;
+  const pay=st.monthly? (renewal? (paidNow?'دفع':'لم يدفع') : 'باقة شهرية')
+                      : (paidNow? 'دفع':'لم يدفع');
   const score=(rec.ExamScore!==''&&rec.ExamScore!=null)? (rec.ExamScore+' من '+(rec.MaxScore||20)) : 'لا يوجد امتحان اليوم';
-  const dues=st.due>0 ? ('\n\u200F💵 المتأخر: '+money(st.due)+' ج'+(st.monthly? (' ('+st.dueCount+' شهر)'):'')) : '';
+  const curMonthPaid=(()=>{ const ym=recDate.slice(0,7);
+    return studentFollowups(student.StudentID).some(f=>isoOf(f.SessionDate).slice(0,7)===ym && f.PaymentStatus==='Paid'); })();
+  const showDues=st.monthly? false : st.due>0;
+  const dues=showDues ? ('\n\u200F💵 المتأخر: '+money(st.due)+' ج'+(st.monthly? (' ('+(st.dueCount===1?'شهر واحد':st.dueCount===2?'شهرين':st.dueCount+' شهور')+')'):'')) : '';
   const vars={ name:student.StudentName, group:g.GroupName||'', plan:plan, date:fmtDMY(rec.SessionDate)||'آخر حصة',
-               attendance:att, homework:hw, score:score, payment:pay, dues:dues };
+               attendance:att, homework:hw, score:score, payment:pay, dues:dues, session:idx? ('حصة '+idx+' في الشهر'):'' };
   const tpl=(window.INFINITY_MESSAGES||{}).report||'';
   const msg=window.INFINITY_FILL? window.INFINITY_FILL(tpl,vars) : tpl;
   return {msg, num:waDigits(student.ParentPhone), ok:waComplete(student.ParentPhone)};
