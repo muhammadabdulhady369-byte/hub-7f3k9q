@@ -489,6 +489,7 @@ window.INFINITY_FILL = function(tpl, vars){
   async function addArchive(rec){ return put('archives',rec); }
   async function archives(){ const a=await all('archives'); return a.sort((x,y)=>(y.createdAt||'').localeCompare(x.createdAt||'')); }
   async function getArchive(id){ return get('archives',id); }
+  async function delArchive(id){ return del('archives',id); }
   async function replaceAll(data){
     await clear('students'); await clear('groups'); await clear('followups');
     await bulkPut('students',data.students||[]);
@@ -496,7 +497,7 @@ window.INFINITY_FILL = function(tpl, vars){
     await bulkPut('followups',data.followups||[]);
     await put('meta',{key:'seeded',value:1,at:new Date().toISOString(),source:'import'});
   }
-  window.DB={init,all,put,bulkPut,del,clear,get,dump,replaceAll,addArchive,archives,getArchive};
+  window.DB={init,all,put,bulkPut,del,clear,get,dump,replaceAll,addArchive,archives,getArchive,delArchive};
 })();
 
 </script>
@@ -1711,6 +1712,10 @@ function viewMore(){
       <button class="btn btn-block" id="newyear">ابدأ سنة جديدة</button>
       <div id="archlist" style="margin-top:10px"></div>
     </div>
+    <div class="section"><span class="dot"></span><h2>التخزين</h2></div>
+    <div class="card" id="storagecard">
+      <div class="tiny mut">بحساب…</div>
+    </div>
     <div class="section"><span class="dot"></span><h2>عن البرنامج</h2></div>
     <div class="card">
       <div class="kv"><span class="mut">الاسم</span><b>Infinity Hub · The Infinity Series</b></div>
@@ -1727,14 +1732,59 @@ function viewMore(){
   $('#newyear').addEventListener('click',startNewYear);
   DB.archives().then(list=>{
     const el=$('#archlist'); if(!el) return;
-    el.innerHTML=list.length? list.map(a=>`<a class="kv" href="#/archive/${a.id}"><span><b>${esc(a.label)}</b> <span class="mut tiny">${a.counts.students} طالب · ${a.counts.followups} سجل</span></span><span class="pill">افتح</span></a>`).join('')
+    el.innerHTML=list.length? list.map(a=>`<div class="kv"><a href="#/archive/${a.id}" style="flex:1;min-width:0"><b>${esc(a.label)}</b> <span class="mut tiny">${a.counts.students} طالب · ${a.counts.followups} سجل · ${fmtBytes(arcBytes(a))}</span></a>
+      <span style="display:flex;gap:6px"><button class="btn sm btn-ghost" data-arc-dl="${a.id}">نزّل</button><button class="btn sm btn-ghost" style="color:var(--brick);border-color:#e7cfcb" data-arc-rm="${a.id}">شيل</button></span></div>`).join('')
       : '<div class="tiny mut">مفيش أرشيف لسه.</div>';
+    $$('[data-arc-dl]').forEach(b=>b.addEventListener('click',()=>exportArchive(b.dataset.arcDl)));
+    $$('[data-arc-rm]').forEach(b=>b.addEventListener('click',()=>removeArchive(b.dataset.arcRm)));
+  });
+  storageInfo().then(i=>{
+    const card=$('#storagecard'); if(!card) return;
+    const live=new TextEncoder().encode(JSON.stringify({students:S.students,followups:S.followups,groups:S.groups})).length;
+    const warn=i.pct>=70;
+    card.innerHTML=`
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px">
+        <span class="mut tiny">المستخدم في المتصفح</span><b style="font-size:14px">${fmtBytes(i.usage)}</b></div>
+      <div style="height:7px;border-radius:99px;background:#eceae1;overflow:hidden"><div style="height:100%;width:${Math.min(100,i.pct)}%;background:${warn?'var(--brick)':'var(--pine)'}"></div></div>
+      <div class="tiny mut" style="margin-top:7px">من ${fmtBytes(i.quota)} متاحة (${i.pct}%) — بياناتك وحدها ${fmtBytes(live)}</div>
+      ${warn?`<div class="warnline" style="margin-top:9px">التخزين قرب يمتى — نزّل نسخة احتياطية وشيل الأرشيف القديم من التخزين.</div>`:''}
+      <div class="tiny mut" style="margin-top:9px">المتصفح بيدي مساحة كبيرة (جيجابايت)، والبرنامج بيستخدم جزء صغير جدًا منها.</div>`;
   });
 }
 function csvText(rows,headers){
   const q=v=>{ v=(v==null?'':''+v); return /[",\n]/.test(v)? '"'+v.replace(/"/g,'""')+'"' : v; };
   return '\uFEFF'+[headers.join(',')].concat(rows.map(r=>headers.map(h=>q(r[h])).join(','))).join('\r\n');
 }
+function fmtBytes(n){
+  if(!n&&n!==0) return '—';
+  if(n<1024) return n+' بايت';
+  if(n<1048576) return (n/1024).toFixed(0)+' كيلو';
+  if(n<1073741824) return (n/1048576).toFixed(1)+' ميجا';
+  return (n/1073741824).toFixed(2)+' جيجا';
+}
+async function storageInfo(){
+  let usage=0, quota=0;
+  try{ const e=await navigator.storage.estimate(); usage=e.usage||0; quota=e.quota||0; }catch(err){}
+  const pct=quota? Math.round(usage/quota*1000)/10 : 0;
+  return {usage,quota,pct};
+}
+async function checkStorageWarn(){
+  const i=await storageInfo();
+  if(!i.quota || i.pct<70) return;
+  const last=await DB.get('meta','storageWarn');
+  const today=toISO(new Date());
+  if(last && last.value===today) return;
+  await DB.put('meta',{key:'storageWarn',value:today,at:new Date().toISOString()});
+  toast('التخزين قرب يمتى — نزّل نسخة واحتياطي');
+  confirmSheet({
+    title:'التخزين قرب يمتى',
+    hint:'نزّل نسخة احتياطية من «المزيد» وشيل الأرشيف القديم من التخزين.',
+    message:'المستخدم '+fmtBytes(i.usage)+' من '+fmtBytes(i.quota)+' ('+i.pct+'%).',
+    confirmLabel:'تمام',
+    onConfirm:()=>{ location.hash='#/more'; route(); }
+  });
+}
+function arcBytes(a){ try{ return new TextEncoder().encode(JSON.stringify(a)).length; }catch(e){ return 0; } }
 function download(name,text,type){
   const blob=new Blob([text],{type:type||'text/plain;charset=utf-8'});
   const a=document.createElement('a');
@@ -1800,6 +1850,7 @@ async function boot(){
     await loadAll();
     route();
     window.__ready=true;
+    setTimeout(()=>{ checkStorageWarn().catch(()=>{}); },2500);
   }catch(err){
     view.innerHTML='<div class="empty">تعذّر فتح قاعدة البيانات على المتصفح ده.<br><span class="tiny">'+esc(err&&err.message||err)+'</span></div>';
   }
@@ -2405,6 +2456,28 @@ function confirmSheet({title,hint,message,confirmLabel,onConfirm}){
   a.style.display=''; a.href='#';
   a.textContent=confirmLabel||'تأكيد';
   a.onclick=(ev)=>{ ev.preventDefault(); a.onclick=null; a.textContent='فتح واتساب'; closeSheet(); onConfirm(); };
+}
+async function exportArchive(id){
+  const a=await DB.getArchive(id); if(!a) return;
+  download('infinity-archive-'+a.label.replace(/\s+/g,'-')+'-'+toISO(new Date())+'.json', JSON.stringify(a,null,1),'application/json');
+  toast('نزل ملف «'+a.label+'»');
+  setTimeout(()=>removeArchive(id,true),600);
+}
+function removeArchive(id,afterExport){
+  DB.getArchive(id).then(a=>{
+    if(!a) return;
+    confirmSheet({
+      title:afterExport?'شيل من التخزين':'شيل الأرشيف',
+      hint:afterExport?'الملف نزل على جهازك — لو مش محفوظ، احفظه قبل ما تكمل.':'نزّل ملف السنة الأول لو محتاجه.',
+      message:a.label+'\n'+a.counts.students+' طالب · '+a.counts.followups+' سجل · '+fmtBytes(arcBytes(a))+'\n\nهيتشال من التخزين على المتصفح. الملف اللي نزل على جهازك هو النسخة الوحيدة.',
+      confirmLabel:'شيل من التخزين',
+      onConfirm: async ()=>{
+        await DB.delArchive(id);
+        toast('اتشال من التخزين — الملف عندك');
+        location.hash='#/more'; route();
+      }
+    });
+  });
 }
 async function startNewYear(){
   if(!await askPin('بدء سنة جديدة')) return;
