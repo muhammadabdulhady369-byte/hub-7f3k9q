@@ -168,6 +168,10 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .hero{background:var(--pine);color:#f2efe6;border-radius:var(--r);padding:16px;border:1px solid var(--pine-deep)}
 .hero h1{font-size:19px;font-weight:800;margin-bottom:5px}
 .hero .sub{font-size:11.5px;color:#c6d8cf}
+.herobtn{display:inline-flex;align-items:center;gap:6px;margin-top:9px;background:rgba(255,255,255,.1);
+  color:#eeeade;border:1px solid rgba(255,255,255,.22);border-radius:9px;padding:6px 10px;font-size:11.5px;font-weight:700}
+.herobtn:active{background:rgba(255,255,255,.18)}
+.herobtn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .hero .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px}
 .hero .chips .pill{background:rgba(255,255,255,.1);color:#eeeade;border-color:rgba(255,255,255,.16)}
 
@@ -212,6 +216,19 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .msgbox{background:#f8f7f2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13.5px;white-space:pre-wrap;max-height:38vh;overflow:auto;direction:rtl;unicode-bidi:plaintext;text-align:right}
 .sheet-actions{display:flex;gap:9px;margin-top:13px;position:sticky;bottom:0;background:#fff;padding-top:10px;padding-bottom:2px;z-index:2}
 .sheet-actions .btn{flex:1}
+/* group picker (نقل طالب) */
+.xlist{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto;padding-bottom:2px}
+.xrow{display:flex;align-items:center;gap:9px;width:100%;text-align:right;background:#fff;
+  border:1px solid var(--line);border-radius:11px;padding:10px 11px}
+.xrow .xmain{flex:1;min-width:0}
+.xrow .xname{font-size:13px;font-weight:700;display:flex;align-items:center;gap:6px}
+.xrow .xmeta{font-size:11px;color:var(--muted);margin-top:3px;display:flex;gap:9px;flex-wrap:wrap}
+.xrow .xmeta span{display:inline-flex;align-items:center;gap:3px}
+.xrow .xmeta svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.xrow.cur{background:#f6f5ef;border-color:#e6e2d6}
+.xrow.cur .xname{color:#5f6459}
+.xrow .xcount{font-size:11px;font-weight:800;color:#8b8f85}
+.xrow.pick:active{background:var(--pine-soft);border-color:var(--pine-line)}
 
 @media (min-width:720px){
   .view{padding:20px 24px 40px}
@@ -256,6 +273,19 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div class="sheet-actions">
       <button class="btn btn-ghost" data-close="1">إلغاء</button>
       <a class="btn btn-wa" id="sheet-send" target="_blank" rel="noopener">فتح واتساب</a>
+    </div>
+  </div>
+</div>
+
+<div id="pick" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop" data-pickclose="1"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grab"></div>
+    <h3 id="pick-title">نقل لمجموعة</h3>
+    <p class="sheet-hint" id="pick-hint"></p>
+    <div id="pick-list" class="xlist"></div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" data-pickclose="1">إلغاء</button>
     </div>
   </div>
 </div>
@@ -453,7 +483,8 @@ function icon(name){
     check:'<svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>',
     down:'<svg viewBox="0 0 24 24"><path d="M12 3v13M7 12l5 5 5-5M4 21h16"/></svg>',
     up:'<svg viewBox="0 0 24 24"><path d="M12 21V8M7 12l5-5 5 5M4 3h16"/></svg>',
-    back:'<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>'
+    back:'<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    swap:'<svg viewBox="0 0 24 24"><path d="M4 8h12M13 4l3 4-3 4"/><path d="M20 16H8M11 12l-3 4 3 4"/></svg>'
   };
   return p[name]||'';
 }
@@ -611,7 +642,7 @@ function openWa(student,ev){
 function route(){
   const h=(location.hash||'#/groups').replace(/^#/,'');
   const parts=h.split('/').filter(Boolean);
-  closeSheet();
+  closeSheet(); closePick();
   if(parts[0]==='g'&&parts[1]) return viewGroup(parts[1]);
   if(parts[0]==='s'&&parts[1]) return viewSession(parts[1], parts[2]||'');
   if(parts[0]==='p'&&parts[1]) return viewStudent(parts[1]);
@@ -935,6 +966,7 @@ function viewStudent(sid){
     <div class="hero">
       <h1>${esc(s.StudentName)}</h1>
       <div class="sub">${esc(stageAr(s.Stage))} · ${esc(g.GroupName||'')} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))}</div>
+      <button class="herobtn" data-xfer="${s.StudentID}">${icon('swap')}نقل لمجموعة</button>
       <div class="chips">
         ${badges(s)}
         <span class="pill">${s.StudentStatus==='Active'?'نشط':esc(s.StudentStatus)}</span>
@@ -1211,8 +1243,71 @@ document.addEventListener('click',e=>{
   const r=e.target.closest('[data-rename]'); if(r){ renameGroup(r.dataset.rename); return; }
   const d=e.target.closest('[data-delgroup]'); if(d){ deleteGroup(d.dataset.delgroup); return; }
   const am=e.target.closest('[data-editamt]'); if(am){ editAmount(am.dataset.editamt); return; }
+  const xf=e.target.closest('[data-xfer]'); if(xf){ openTransfer(xf.dataset.xfer); return; }
+  const xp=e.target.closest('[data-xfer-pick]'); if(xp){ pickTransfer(xp.dataset.xferPick, xp.dataset.sid); return; }
+  if(e.target.closest('[data-pickclose]')) closePick();
 });
 boot();
+
+/* ---------- نقل طالب لمجموعة تانية ---------- */
+const DAY_ORDER={Sunday:0,Monday:1,Tuesday:2,Wednesday:3,Thursday:4,Friday:5,Saturday:6};
+function closePick(){ const p=$('#pick'); if(p) p.hidden=true; }
+function transferCandidates(s){
+  return S.groups.filter(g=>g.GroupID!==s.GroupID && (g.Stage||'')===(s.Stage||''))
+    .sort((a,b)=>(DAY_ORDER[a.Day]??9)-(DAY_ORDER[b.Day]??9) || String(a.GroupName||'').localeCompare(String(b.GroupName||''),'ar'));
+}
+function xferRow(g,sid,isCur){
+  const n=groupStudents(g.GroupID).length;
+  const inner=`<div class="xmain">
+      <div class="xname">${esc(g.GroupName||'')}${isCur?' <span class="pill grey">الحالية</span>':''}</div>
+      <div class="xmeta"><span>${icon('cal')}${esc(DAYS_AR[g.Day]||'')}</span><span>${icon('clock')}${esc(timeLabel(g)||'—')}</span><span>${icon('user')}${n} طالب</span></div>
+    </div>
+    ${isCur?'<span class="xcount">مقفولة</span>':icon('chev')}`;
+  return isCur? `<div class="xrow cur">${inner}</div>`
+              : `<button type="button" class="xrow pick" data-xfer-pick="${g.GroupID}" data-sid="${sid}">${inner}</button>`;
+}
+function openTransfer(sid){
+  const s=S.sm.get(sid); if(!s) return;
+  const cur=groupOf(s);
+  const cands=transferCandidates(s);
+  $('#pick-title').textContent='نقل '+s.StudentName+' لمجموعة';
+  $('#pick-hint').textContent= cands.length
+    ? 'مجموعات '+stageAr(s.Stage)+' بس — والمجموعة الحالية مقفولة.'
+    : 'مفيش مجموعة تانية لنفس الصف ('+stageAr(s.Stage)+').';
+  $('#pick-list').innerHTML = xferRow(cur,sid,true) + cands.map(g=>xferRow(g,sid,false)).join('');
+  $('#pick').hidden=false;
+}
+function pickTransfer(newGid,sid){
+  const s=S.sm.get(sid); if(!s) return;
+  const oldG=S.gm.get(s.GroupID)||{}; const newG=S.gm.get(newGid)||{};
+  closePick();
+  confirmSheet({
+    title:'تأكيد النقل',
+    hint:'تواريخ الحصص هتفضل زي ما هي — النقل قابل للرجوع في أي وقت.',
+    message:'هتنقل '+s.StudentName+' من «'+(oldG.GroupName||'')+'» لـ«'+(newG.GroupName||'')+'» — كل سجلاته ودرجاته ومبلغه هتتنقل معاه.',
+    confirmLabel:'انقل',
+    onConfirm: ()=> doTransfer(sid,newGid)
+  });
+}
+async function doTransfer(sid,newGid){
+  const s=S.sm.get(sid); if(!s) return;
+  const oldGid=s.GroupID;
+  if(oldGid===newGid) return;
+  const newG=S.gm.get(newGid)||{};
+  const fus=studentFollowups(sid).slice();
+  s.GroupID=newGid;
+  await DB.put('students',s);
+  let moved=0;
+  for(const f of fus){
+    let ch=false;
+    if(f.GroupID!==newGid){ f.GroupID=newGid; ch=true; }
+    if(f.AttendedGroupID && f.AttendedGroupID===oldGid){ f.AttendedGroupID=newGid; ch=true; }
+    if(ch){ await DB.put('followups',f); moved++; }
+  }
+  await loadAll();
+  toast('اتنقل '+s.StudentName+' لـ«'+(newG.GroupName||'')+'» — '+moved+' سجل');
+  route();
+}
 
 /* ---------- welcome + import (site build without data) ---------- */
 function parseCSV(text){
