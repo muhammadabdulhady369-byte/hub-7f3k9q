@@ -209,7 +209,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .sheet-grab{width:34px;height:3px;border-radius:99px;background:#e2ddcf;margin:3px auto 13px}
 .sheet h3{font-size:15px}
 .sheet-hint{color:var(--muted);font-size:11.5px;margin:5px 0 10px;line-height:1.7}
-.msgbox{background:#f8f7f2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13.5px;white-space:pre-wrap;max-height:38vh;overflow:auto}
+.msgbox{background:#f8f7f2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13.5px;white-space:pre-wrap;max-height:38vh;overflow:auto;direction:rtl;unicode-bidi:plaintext;text-align:right}
 .sheet-actions{display:flex;gap:9px;margin-top:13px}
 .sheet-actions .btn{flex:1}
 
@@ -252,7 +252,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div class="sheet-grab"></div>
     <h3 id="sheet-title">رسالة واتساب</h3>
     <p class="sheet-hint" id="sheet-hint"></p>
-    <div class="msgbox" id="sheet-msg"></div>
+    <div class="msgbox" id="sheet-msg" dir="rtl"></div>
     <div class="sheet-actions">
       <button class="btn btn-ghost" data-close="1">إلغاء</button>
       <a class="btn btn-wa" id="sheet-send" target="_blank" rel="noopener">فتح واتساب</a>
@@ -271,15 +271,15 @@ window.addEventListener('unhandledrejection',function(e){var v=document.getEleme
 window.INFINITY_MESSAGES = {
   report:
 'السلام عليكم ورحمة الله وبركاته\n'+
-'📘 تقرير الحصة\n'+
-'👦 الطالب: {name}\n'+
-'🏫 المجموعة: {group}\n'+
-'💳 الباقة: {plan}\n'+
-'📅 التاريخ: {date}\n'+
-'✅ الحضور: {attendance}\n'+
-'📝 الواجب: {homework}\n'+
-'📊 درجة الامتحان: {score}\n'+
-'💰 حالة الدفع: {payment}{dues}'
+'\u200F📘 تقرير الحصة\n'+
+'\u200F👦 الطالب: {name}\n'+
+'\u200F🏫 المجموعة: {group}\n'+
+'\u200F💳 الباقة: {plan}\n'+
+'\u200F📅 التاريخ: {date}\n'+
+'\u200F✅ الحضور: {attendance}\n'+
+'\u200F📝 الواجب: {homework}\n'+
+'\u200F📊 درجة الامتحان: {score}\n'+
+'\u200F💰 حالة الدفع: {payment}{dues}'
 };
 
 /* كلمات الحالات — تقدر تغيّرها من هنا */
@@ -518,6 +518,23 @@ function sessionEntries(gid,dateISO){
   });
   return out;
 }
+function groupPrice(gid){
+  const studs=groupStudents(gid);
+  const c={};
+  studs.forEach(s=>{ const a=+s.SubscriptionAmount||0; if(a>0) c[a]=(c[a]||0)+1; });
+  let best=0,bn=0;
+  Object.keys(c).forEach(k=>{ if(c[k]>bn){ bn=c[k]; best=+k; } });
+  return best||null;
+}
+function planAr(s){ return (s&&s.PaymentPlan==='Monthly')? 'شهري':'بالحصة'; }
+function isDiscounted(s){ return /مخفض|تخفيض/.test(s.Note||''); }
+function isTwin(s){ return /توأم|توام/.test(s.Note||''); }
+function badges(s){
+  let h='';
+  if(isDiscounted(s)) h+='<span class="pill gold">مخفض</span>';
+  if(isTwin(s)) h+='<span class="pill grey">توأم</span>';
+  return h;
+}
 function groupSummary(gid){
   const studs=groupStudents(gid);
   let counted=0,attended=0,scoreSum=0,scoreN=0,due=0;
@@ -543,17 +560,17 @@ function waFor(student){
   const g=groupOf(student), st=studentStats(student.StudentID);
   const rec=st.last||{};
   const L=window.INFINITY_LABELS||{attendance:{},homework:{},payment:{}};
-  const att=L.attendance[rec.AttendanceStatus]||'—';
-  const hw=L.homework[rec.HomeworkStatus]||'—';
+  const att=L.attendance[rec.AttendanceStatus]||'لم يُسجَّل';
+  const hw=L.homework[rec.HomeworkStatus]||'لم يُسجَّل';
   const plan=st.monthly? ('شهري — '+money(st.monthlyAmount)+' ج في الشهر')
                        : ('بالحصة — '+money(student.SubscriptionAmount)+' ج في الحصة');
   const paidNow=rec.PaymentStatus==='Paid';
   const mn=monthName(isoOf(rec.SessionDate).slice(0,7));
   const pay=st.monthly? (paidNow? ('دفع شهر '+mn) : ('لم يدفع شهر '+mn))
                       : (paidNow? (L.payment.paid||'دفع الحصة') : (L.payment.unpaid||'لم يدفع'));
-  const score=(rec.ExamScore!==''&&rec.ExamScore!=null)? (rec.ExamScore+' من '+(rec.MaxScore||20)) : '—';
-  const dues=st.due>0 ? ('\n💵 المتأخر: '+money(st.due)+' ج'+(st.monthly? (' ('+st.dueCount+' شهر)'):'')) : '';
-  const vars={ name:student.StudentName, group:g.GroupName||'', plan:plan, date:fmtDMY(rec.SessionDate)||'—',
+  const score=(rec.ExamScore!==''&&rec.ExamScore!=null)? (rec.ExamScore+' من '+(rec.MaxScore||20)) : 'لا يوجد امتحان اليوم';
+  const dues=st.due>0 ? ('\n\u200F💵 المتأخر: '+money(st.due)+' ج'+(st.monthly? (' ('+st.dueCount+' شهر)'):'')) : '';
+  const vars={ name:student.StudentName, group:g.GroupName||'', plan:plan, date:fmtDMY(rec.SessionDate)||'آخر حصة',
                attendance:att, homework:hw, score:score, payment:pay, dues:dues };
   const tpl=(window.INFINITY_MESSAGES||{}).report||'';
   const msg=window.INFINITY_FILL? window.INFINITY_FILL(tpl,vars) : tpl;
@@ -665,7 +682,7 @@ function sRow(s){
   const chip=lastAtt==='Absent'?'<span class="pill red">غايب</span>':lastAtt==='Late'?'<span class="pill amber">متأخر</span>':lastAtt==='Present'?'<span class="pill ok">حاضر</span>':'';
   return `<div class="srow">
     <button class="wabtn ${waComplete(s.ParentPhone)?'':'warn'}" data-wa="${s.StudentID}" aria-label="واتساب ولي الأمر">${icon('wa')}</button>
-    <a class="sname" href="#/p/${s.StudentID}"><b>${esc(s.StudentName)} ${chip}</b><small>${bits.join(' · ')||'—'}</small></a>
+    <a class="sname" href="#/p/${s.StudentID}"><b>${esc(s.StudentName)} ${badges(s)} ${chip}</b><small>${bits.join(' · ')||'—'}</small></a>
     <a href="#/p/${s.StudentID}" aria-label="ملف الطالب"><svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a>
   </div>`;
 }
@@ -895,17 +912,25 @@ function viewStudent(sid){
       <h1>${esc(s.StudentName)}</h1>
       <div class="sub">${esc(stageAr(s.Stage))} · ${esc(g.GroupName||'')} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))}</div>
       <div class="chips">
+        ${badges(s)}
         <span class="pill">${s.StudentStatus==='Active'?'نشط':esc(s.StudentStatus)}</span>
-        <span class="pill">${esc(s.PaymentPlan||'')}</span>
+        <span class="pill">${planAr(s)}</span>
         <span class="pill">${st.monthly? money(s.SubscriptionAmount)+' ج / شهر' : money(s.SubscriptionAmount)+' ج / حصة'}</span>
       </div>
     </div>
     <div class="stats" style="margin-top:10px">
       <div class="stat ${st.rate!=null&&st.rate<70?'bad':''}"><div class="k">الحضور · ${st.attended} من ${st.counted}</div><div class="v">${st.rate==null?'—':st.rate+'<small>%</small>'}</div></div>
-      <div class="stat"><div class="k">متوسط الدرجات</div><div class="v">${st.avg==null?'—':st.avg.toFixed(1)}<small> من ${mx}</small></div></div>
+      <div class="stat"><div class="k">متوسط الدرجات</div>${st.avg==null?'<div class="v" style="font-size:13px;font-weight:600">لا يوجد امتحان</div>':`<div class="v">${st.avg.toFixed(1)}<small> من ${mx}</small></div>`}</div>
       <div class="stat"><div class="k">مدفوع</div><div class="v">${money(st.paid)}<small> ج</small></div></div>
       <div class="stat ${st.due?'bad':''}"><div class="k">متأخرات · ${st.dueCount} ${st.monthly?'شهر':'حصة'}</div><div class="v">${money(st.due)}<small> ج</small></div></div>
     </div>
+    ${(()=>{const gp=groupPrice(s.GroupID); const mine=+s.SubscriptionAmount||0;
+        if(!gp||gp<=mine) return `<div class="card tight" style="display:flex;justify-content:space-between;align-items:center"><span class="lbl">المبلغ المتفق عليه</span><b>${money(mine)} ج ${st.monthly?'/ شهر':'/ حصة'}</b></div>`;
+        return `<div class="card">
+          <div class="kv"><span class="lbl">سعر المجموعة</span><b>${money(gp)} ج ${st.monthly?'/ شهر':'/ حصة'}</b></div>
+          <div class="kv"><span class="lbl">المتفق عليه مع الطالب</span><b>${money(mine)} ج</b></div>
+          <div class="kv"><span class="lbl">الفرق (خصم)</span><b style="color:var(--pine)">${money(gp-mine)} ج</b></div>
+        </div>`;})()}
     <div class="section"><span class="dot"></span><h2>واتساب ولي الأمر</h2></div>
     <div class="card">
       <div class="kv"><span class="lbl">الرقم في الملف</span><b dir="ltr">${esc(s.ParentPhone||'—')}</b></div>
@@ -917,7 +942,7 @@ function viewStudent(sid){
     <div class="card">
       ${lastScores.length? lastScores.map(f=>{ const m=+f.MaxScore||20; const p=Math.max(0,Math.min(100,(+f.ExamScore/m)*100));
         return `<div class="scoreline"><span class="d">${fmtDate(f.SessionDate)}</span><span class="bar"><i style="width:${p}%"></i></span><span class="n" dir="ltr">${esc(f.ExamScore)}/${m}</span></div>`;}).join('')
-        :'<div class="empty">مفيش درجات مسجلة</div>'}
+        :'<div class="empty">لا يوجد امتحان</div>'}
     </div>
     <div class="section"><span class="dot"></span><h2>آخر الحصص</h2></div>
     <div class="card">
@@ -986,7 +1011,7 @@ function viewReport(gid){
     </div>
     <div class="section"><span class="dot"></span><h2>متأخرات</h2><span class="count">${dues.length}</span></div>
     <div class="card">
-      ${dues.length? dues.map(r=>`<div class="srow"><div class="sname"><b>${esc(r.s.StudentName)}</b><small>${money(r.st.due)} ج · ${r.st.dueCount} ${r.st.monthly?'شهر':'حصة'} · ${esc(r.s.PaymentPlan||'')}</small></div>${waBtn(r.s,'dues')}</div>`).join('')
+      ${dues.length? dues.map(r=>`<div class="srow"><div class="sname"><b>${esc(r.s.StudentName)}</b><small>${money(r.st.due)} ج · ${r.st.dueCount} ${r.st.monthly?'شهر':'حصة'} · ${planAr(r.s)}</small></div>${waBtn(r.s,'dues')}</div>`).join('')
         :'<div class="empty">مفيش متأخرات</div>'}
     </div>
     ${low.length?`<div class="section"><span class="dot"></span><h2>أقل من 50% في آخر امتحان</h2><span class="count">${low.length}</span></div>
