@@ -781,17 +781,10 @@ function stageRank(stage){
   return (fam==null?3:fam)*100+grade;
 }
 
-function viewGroups(){
-  setTab('groups'); setCrumb('المجموعات');
-  const order=DAY_ORDER;
-  const gs=S.groups.slice().sort((a,b)=>stageRank(a.Stage)-stageRank(b.Stage)
-    || (order[a.Day]??9)-(order[b.Day]??9) || timeSort(a)-timeSort(b)
-    || String(a.GroupName||'').localeCompare(String(b.GroupName||''),'ar'));
-  const rows=gs.map(g=>{
-    const n=groupStudents(g.GroupID).length;
-    const sm=groupSummary(g.GroupID);
-    const last=groupLastSession(g.GroupID);
-    return `<a class="card gcard" href="#/g/${g.GroupID}">
+function groupCard(g){
+  const n=groupStudents(g.GroupID).length;
+  const last=groupLastSession(g.GroupID);
+  return `<a class="card gcard" href="#/g/${g.GroupID}">
       <div class="gcount"><b>${n}</b><small>طالب</small></div>
       <div class="gmain">
         <div class="gname">${esc(g.GroupName)} <span class="pill">${esc(stageAr(g.Stage))}</span></div>
@@ -801,14 +794,30 @@ function viewGroups(){
         </div>
       </div>
     </a>`;
-  }).join('');
+}
+const STAGE_SECTIONS=[[0,'المرحلة الابتدائية'],[1,'المرحلة الإعدادية'],[2,'المرحلة الثانوية']];
+function stageFamily(stage){ const r=Math.floor(stageRank(stage)/100); return r>2?3:r; }
+function viewGroups(){
+  setTab('groups'); setCrumb('المجموعات');
+  const order=DAY_ORDER;
+  const gs=S.groups.slice().sort((a,b)=>stageRank(a.Stage)-stageRank(b.Stage)
+    || (order[a.Day]??9)-(order[b.Day]??9) || timeSort(a)-timeSort(b)
+    || String(a.GroupName||'').localeCompare(String(b.GroupName||''),'ar'));
+  let body='';
+  STAGE_SECTIONS.forEach(([fam,label])=>{
+    const list=gs.filter(g=>stageFamily(g.Stage)===fam);
+    if(!list.length) return;
+    body+=`<div class="divider"><span>${label}</span></div><div class="list">${list.map(groupCard).join('')}</div>`;
+  });
+  const other=gs.filter(g=>stageFamily(g.Stage)===3);
+  if(other.length) body+=`<div class="divider"><span>مراحل تانية</span></div><div class="list">${other.map(groupCard).join('')}</div>`;
   view.innerHTML=`
     <div class="page-head">
       <h1 class="page-title">المجموعات</h1>
       <div class="page-sub">${S.groups.length} مجموعة · ${S.students.length} طالب · ${S.followups.length} سجل متابعة</div>
     </div>
-    <button class="btn btn-block" style="margin-bottom:11px" data-newgroup="1">${icon('plus')}مجموعة جديدة</button>
-    <div class="list">${rows||'<div class="empty">لا توجد مجموعات</div>'}</div>`;
+    <button class="btn btn-block" style="margin-bottom:6px" data-newgroup="1">${icon('plus')}مجموعة جديدة</button>
+    ${body||'<div class="empty">لا توجد مجموعات</div>'}`;
 }
 
 function viewGroup(gid){
