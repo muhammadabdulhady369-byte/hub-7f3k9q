@@ -490,7 +490,18 @@ function waDigits(p){
   return d;
 }
 function waComplete(p){ const d=waDigits(p); return d.length===12; }
-function waLink(num,msg){ return 'https://wa.me/'+num+'?text='+encodeURIComponent(msg); }
+function isAndroid(){ return /Android/i.test((navigator&&navigator.userAgent)||''); }
+function waWeb(num,msg){ return 'https://wa.me/'+num+'?text='+encodeURIComponent(msg); }
+function waIntent(num,msg){
+  return 'intent://send?phone='+num+'&text='+encodeURIComponent(msg)+'#Intent;scheme=whatsapp;package=com.whatsapp;end';
+}
+function isWaGroup(link){ return /chat\.whatsapp\.com/i.test(String(link||'')); }
+function groupOpenHref(link){ return (isAndroid()&&isWaGroup(link))? waGroupIntent(link) : String(link||''); }
+function waGroupIntent(url){
+  const code=String(url||'').replace(/^https?:\/\/chat\.whatsapp\.com\//i,'').replace(/[?#].*$/,'');
+  return 'intent://chat.whatsapp.com/'+code+'#Intent;scheme=https;package=com.whatsapp;end';
+}
+function waLink(num,msg){ return isAndroid()? waIntent(num,msg) : waWeb(num,msg); }
 function monthName(ym){
   const m=/^(\d{4})-(\d{2})$/.exec(ym||''); if(!m) return '';
   return MONTHS_AR[+m[2]-1]+' '+m[1];
@@ -608,12 +619,20 @@ function groupSummary(gid){
 /* ---------- shell ---------- */
 function setCrumb(t){ document.title = t ? (t+' · Infinity Hub') : 'Infinity Hub'; }
 function setTab(t){ $$('#tabbar a').forEach(a=>a.classList.toggle('on',a.dataset.tab===t)); }
-function showSheet({title,hint,message,sendHref}){
+function showSheet({title,hint,message,sendHref,fallback}){
   $('#sheet-title').textContent=title||'رسالة واتساب';
   $('#sheet-hint').textContent=hint||'راجع الرسالة ثم افتح واتساب وأرسلها بنفسك.';
   $('#sheet-msg').textContent=message||'';
   const a=$('#sheet-send');
-  if(sendHref){ a.href=sendHref; a.style.display=''; } else { a.style.display='none'; }
+  a.onclick=null;
+  if(sendHref){
+    a.href=sendHref; a.style.display='';
+    if(/^intent:/i.test(sendHref)){ a.removeAttribute('target'); a.removeAttribute('rel'); }
+    else { a.target='_blank'; a.rel='noopener'; }
+  } else { a.style.display='none'; }
+  if(fallback){
+    a.onclick=()=>{ setTimeout(()=>{ if(document.visibilityState==='visible') location.href=fallback; },1500); };
+  }
   $('#sheet').hidden=false;
 }
 function closeSheet(){ $('#sheet').hidden=true; }
@@ -663,7 +682,8 @@ function openWa(student,ev){
     title:'رسالة واتساب · '+student.StudentName,
     hint: ok? 'راجع الرسالة، وبعدين افتح واتساب وابعت بنفسك.'
              : 'الرقم ناقص في الملف الأصلي — راجعه في ملف الطالب قبل الإرسال.',
-    message:msg, sendHref:href
+    message:msg, sendHref:href,
+    fallback:(num && isAndroid())? waWeb(num,msg) : ''
   });
 }
 
@@ -730,7 +750,7 @@ function viewGroup(gid){
     <a class="btn btn-block" href="#/s/${gid}" style="margin-bottom:8px">${icon('check')}تسجيل حصة</a>
     <div class="grid2" style="margin-bottom:8px">
       <a class="btn btn-ghost" href="#/r/${gid}">تقرير المجموعة</a>
-      ${g.WhatsAppLink?`<a class="btn btn-ghost" href="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">${icon('wa')}فتح الجروب</a>`
+      ${g.WhatsAppLink?`<a class="btn btn-ghost" href="${esc(g.WhatsAppLink)}" data-wagroup="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">${icon('wa')}فتح الجروب</a>`
                       :`<button class="btn btn-ghost" data-walink="${gid}">${icon('wa')}ضيف لينك الجروب</button>`}
     </div>
     ${g.WhatsAppLink?`<button class="btn btn-ghost btn-block" style="margin-bottom:14px" data-walink="${gid}">تعديل اللينك</button>`:''}
@@ -1001,6 +1021,79 @@ function viewSessionPicker(){
   view.innerHTML=head+body;
 }
 
+/* ---------- student ---------- */
+function viewStudent(sid){
+  setTab('groups');
+  const s=S.sm.get(sid);
+  if(!s){ view.innerHTML='<div class="empty">الطالب غير موجود</div>'; return; }
+  const g=groupOf(s);
+  setCrumb(s.StudentName);
+  const st=studentStats(sid);
+  const recent=[...st.fu].reverse();
+  const lastScores=st.scores.slice(-8).reverse();
+  const notes=[];
+  if(s.Note) notes.push({d:'',t:s.Note});
+  recent.forEach(f=>{ if(f.Notes) notes.push({d:f.SessionDate,t:f.Notes}); });
+  const uniq=[]; const seen=new Set();
+  notes.forEach(n=>{ if(!seen.has(n.t)){ seen.add(n.t); uniq.push(n); } });
+  const mx=st.scores.length? Math.max(...st.scores.map(f=>+f.MaxScore||20)) : 20;
+  view.innerHTML=`
+    <div class="hero">
+      <h1>${esc(s.StudentName)}</h1>
+      <div class="sub">${esc(stageAr(s.Stage))} · ${esc(g.GroupName||'')} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))}</div>
+      <button class="herobtn" data-xfer="${s.StudentID}">${icon('swap')}نقل لمجموعة</button>
+      <div class="chips">
+        ${badges(s)}
+        <span class="pill">${s.StudentStatus==='Active'?'نشط':esc(s.StudentStatus)}</span>
+        <span class="pill">${planAr(s)}</span>
+        <span class="pill">${st.monthly? money(s.SubscriptionAmount)+' ج / شهر' : money(s.SubscriptionAmount)+' ج / حصة'}</span>
+      </div>
+    </div>
+    <div class="stats" style="margin-top:10px">
+      <div class="stat ${st.rate!=null&&st.rate<70?'bad':''}"><div class="k">الحضور · ${st.attended} من ${st.counted}</div><div class="v">${st.rate==null?'—':st.rate+'<small>%</small>'}</div></div>
+      <div class="stat"><div class="k">متوسط الدرجات</div>${st.avg==null?'<div class="v" style="font-size:13px;font-weight:600">لا يوجد امتحان</div>':`<div class="v">${st.avg.toFixed(1)}<small> من ${mx}</small></div>`}</div>
+      <div class="stat"><div class="k">مدفوع</div><div class="v">${money(st.paid)}<small> ج</small></div></div>
+      <div class="stat ${st.due?'bad':''}"><div class="k">متأخرات · ${st.dueCount} ${st.monthly?'شهر':'حصة'}</div><div class="v">${money(st.due)}<small> ج</small></div></div>
+    </div>
+    ${(()=>{const gp=groupPrice(s.GroupID); const mine=+s.SubscriptionAmount||0;
+        if(!gp||gp<=mine) return `<div class="card tight" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="lbl">المبلغ المتفق عليه</span><b>${money(mine)} ج ${st.monthly?'/ شهر':'/ حصة'}</b><button class="btn sm btn-ghost" data-editamt="${s.StudentID}">تعديل</button></div>`;
+        return `<div class="card">
+          <div class="kv"><span class="lbl">سعر المجموعة</span><b>${money(gp)} ج ${st.monthly?'/ شهر':'/ حصة'}</b></div>
+          <div class="kv"><span class="lbl">المتفق عليه مع الطالب</span><b>${money(mine)} ج</b></div>
+          <div class="kv"><span class="lbl">الفرق (خصم)</span><b style="color:var(--pine)">${money(gp-mine)} ج</b></div>
+          <button class="btn sm btn-ghost" style="margin-top:9px" data-editamt="${s.StudentID}">تعديل المبلغ</button>
+        </div>`;})()}
+    <div class="section"><span class="dot"></span><h2>واتساب ولي الأمر</h2></div>
+    <div class="card">
+      <div class="kv"><span class="lbl">الرقم في الملف</span><b dir="ltr">${esc(s.ParentPhone||'—')}</b></div>
+      ${waComplete(s.ParentPhone)?'':'<div class="tiny" style="color:#8a6420;margin-top:7px">الرقم ناقص في الملف الأصلي — راجعه قبل الإرسال.</div>'}
+      <button class="btn btn-block" style="margin-top:11px" data-wa-kind="report" data-sid="${sid}">${icon('wa')}رسالة واتساب لولي الأمر</button>
+      <div class="tiny mut" style="margin-top:8px">تقرير الحصة: الحضور والواجب والدرجة وحالة الدفع — بتراجعها قبل الإرسال. الرسالة من غير أي مبالغ فلوس.</div>
+    </div>
+    <div class="section"><span class="dot"></span><h2>آخر الدرجات</h2><span class="count">${st.scores.length} امتحان</span></div>
+    <div class="card">
+      ${lastScores.length? lastScores.map(f=>{ const m=+f.MaxScore||20; const p=Math.max(0,Math.min(100,(+f.ExamScore/m)*100));
+        return `<div class="scoreline"><span class="d">${fmtDate(f.SessionDate)}</span><span class="bar"><i style="width:${p}%"></i></span><span class="n" dir="ltr">${esc(f.ExamScore)}/${m}</span></div>`;}).join('')
+        :'<div class="empty">لا يوجد امتحان</div>'}
+    </div>
+    <div class="section"><span class="dot"></span><h2>آخر الحصص</h2></div>
+    <div class="card">
+      ${recent.slice(0,8).map(f=>{
+        const a=f.AttendanceStatus;
+        const chip=a==='Present'?'<span class="pill ok">حاضر</span>':a==='Absent'?'<span class="pill red">غايب</span>':a==='Late'?'<span class="pill amber">متأخر</span>':'<span class="pill grey">—</span>';
+        return `<div class="kv"><span>${chip} <span class="mut tiny">${fmtDateFull(f.SessionDate)}</span></span>
+          <b dir="ltr">${f.ExamScore!==''?esc(f.ExamScore)+'/'+esc(f.MaxScore||20):'—'}</b></div>`;
+      }).join('')||'<div class="empty">مفيش حصص مسجلة</div>'}
+    </div>
+    <div class="section"><span class="dot"></span><h2>ملاحظات</h2></div>
+    <div class="card">${uniq.length? uniq.slice(0,6).map(n=>`<div class="kv"><span class="lbl">${n.d?fmtDateFull(n.d):'ملاحظة الطالب'}</span><b style="font-weight:600;text-align:left;max-width:60%">${esc(n.t)}</b></div>`).join('') : '<div class="empty">مفيش ملاحظات</div>'}</div>
+  `;
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-wa-kind]');
+  if(b){ const s=S.sm.get(b.dataset.sid); if(s) openWa(s,e); }
+});
+
 /* ---------- reports ---------- */
 function viewReportPicker(){
   setTab('report'); setCrumb('التقارير');
@@ -1118,7 +1211,7 @@ function viewMore(){
     <div class="section"><span class="dot"></span><h2>جروبات واتساب المجموعات</h2><span class="count">${withWa.length}/${S.groups.length}</span></div>
     <div class="card">
       ${S.groups.map(g=>`<div class="kv"><span>${esc(g.GroupName)} <span class="mut tiny">${esc(stageAr(g.Stage))}</span></span>
-        ${g.WhatsAppLink?`<a class="pill ok" href="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">فتح الجروب</a>`:'<span class="pill grey">مفيش لينك</span>'}</div>`).join('')}
+        ${g.WhatsAppLink?`<a class="pill ok" href="${esc(g.WhatsAppLink)}" data-wagroup="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">فتح الجروب</a>`:'<span class="pill grey">مفيش لينك</span>'}</div>`).join('')}
     </div>
     <div class="section"><span class="dot"></span><h2>الأرشيف والسنة الجديدة</h2></div>
     <div class="card">
@@ -1225,6 +1318,14 @@ document.addEventListener('click',e=>{
   const r=e.target.closest('[data-rename]'); if(r){ renameGroup(r.dataset.rename); return; }
   const d=e.target.closest('[data-delgroup]'); if(d){ deleteGroup(d.dataset.delgroup); return; }
   const am=e.target.closest('[data-editamt]'); if(am){ editAmount(am.dataset.editamt); return; }
+  const wg=e.target.closest('[data-wagroup]');
+  if(wg && isAndroid() && isWaGroup(wg.dataset.wagroup)){
+    e.preventDefault();
+    const link=wg.dataset.wagroup;
+    location.href=waGroupIntent(link);
+    setTimeout(()=>{ if(document.visibilityState==='visible') location.href=link; },1500);
+    return;
+  }
   const wl=e.target.closest('[data-walink]'); if(wl){ openWaLink(wl.dataset.walink); return; }
   if(e.target.closest('[data-waclose]')){ closeWaLink(); return; }
   if(e.target.closest('[data-wadel]')){ deleteWaLink(); return; }
