@@ -266,15 +266,29 @@ window.addEventListener('unhandledrejection',function(e){var v=document.getEleme
 </script>
 
 <script>
-/* نصوص رسايل واتساب — عدّلها من هنا وبس.
-   المتغيرات بين الأقواس بتتبدل تلقائي: {name} {date} {group} {scoreLine} {amount} */
+/* نصوص رسايل واتساب — كل التعديل من هنا وبس.
+   المتغيرات بين الأقواس بتتبدل تلقائي من بيانات الطالب. */
 window.INFINITY_MESSAGES = {
-  absent: 'حضرتك، {name} ما حضرش حصة {date} ({group}). برجاء المتابعة معانا.\n— Infinity Hub',
-  late:   'حضرتك، {name} وصل متأخر حصة {date} ({group}).\n— Infinity Hub',
-  score:  'حضرتك، درجة {name} في امتحان {date}: {scoreLine}.\n— Infinity Hub',
-  dues:   'حضرتك، على {name} متأخرات {amount} جنيه لمجموعة {group}. برجاء السداد.\n— Infinity Hub',
-  other:  'حضرتك، بخصوص {name} ({group}) ...\n— Infinity Hub'
+  report:
+'السلام عليكم ورحمة الله وبركاته\n'+
+'📘 تقرير الحصة\n'+
+'👦 الطالب: {name}\n'+
+'🏫 المجموعة: {group}\n'+
+'💳 الباقة: {plan}\n'+
+'📅 التاريخ: {date}\n'+
+'✅ الحضور: {attendance}\n'+
+'📝 الواجب: {homework}\n'+
+'📊 درجة الامتحان: {score}\n'+
+'💰 حالة الدفع: {payment}{dues}'
 };
+
+/* كلمات الحالات — تقدر تغيّرها من هنا */
+window.INFINITY_LABELS = {
+  attendance: { 'Present': 'حاضر', 'Absent': 'غائب', 'Late': 'متأخر' },
+  homework:   { 'Done': 'تم أداء الواجب', 'Not Done': 'لم يعمل الواجب', 'partially Done': 'عمل جزء منه' },
+  payment:    { paid: 'دفع', unpaid: 'لم يدفع' }
+};
+
 window.INFINITY_FILL = function(tpl, vars){
   return String(tpl).replace(/\{(\w+)\}/g, function(_, k){ return vars[k] != null ? vars[k] : ''; });
 };
@@ -415,6 +429,14 @@ function waDigits(p){
 }
 function waComplete(p){ const d=waDigits(p); return d.length===12; }
 function waLink(num,msg){ return 'https://wa.me/'+num+'?text='+encodeURIComponent(msg); }
+function monthName(ym){
+  const m=/^(\d{4})-(\d{2})$/.exec(ym||''); if(!m) return '';
+  return MONTHS_AR[+m[2]-1]+' '+m[1];
+}
+function fmtDMY(v){
+  const d=parseDate(v); if(!d) return '';
+  return pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear();
+}
 function money(n){ return (n||0).toLocaleString('en-US'); }
 function toast(msg,ms=2200){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),ms); }
 function esc(s){ return (s==null?'':''+s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -450,16 +472,32 @@ function groupOf(s){ return S.gm.get(s.GroupID)||{GroupID:s.GroupID,GroupName:'�
 
 /* ---------- stats ---------- */
 function studentStats(sid){
+  const s=S.sm.get(sid)||{};
   const fu=studentFollowups(sid);
   const attended=fu.filter(f=>f.AttendanceStatus==='Present'||f.AttendanceStatus==='Late').length;
   const counted=fu.filter(f=>['Present','Absent','Late'].includes(f.AttendanceStatus)).length;
   const scores=fu.filter(f=>f.ExamScore!=='' && f.ExamScore!=null && !isNaN(+f.ExamScore));
   const avg=scores.length? scores.reduce((a,f)=>a+ +f.ExamScore,0)/scores.length : null;
-  const paidRows=fu.filter(f=>f.PaymentStatus==='Paid');
-  const dueRows=fu.filter(f=>f.PaymentStatus!=='Paid');
-  const paid=paidRows.reduce((a,f)=>a+(+f.AmountDue||0),0);
-  const due=dueRows.reduce((a,f)=>a+(+f.AmountDue||0),0);
-  return {fu, attended, counted, rate: counted? Math.round(attended*100/counted):null, avg, scores, paid, due, dueCount:dueRows.length,
+  const monthly=s.PaymentPlan==='Monthly';
+  const monthlyAmount=+s.SubscriptionAmount||0;
+  let paid=0,due=0,dueCount=0,paidMonths=0,dueMonths=[];
+  if(monthly){
+    const months=new Map();
+    fu.forEach(f=>{ const d=isoOf(f.SessionDate); if(!d) return; const k=d.slice(0,7);
+      const m=months.get(k)||{paid:false}; if(f.PaymentStatus==='Paid') m.paid=true; months.set(k,m); });
+    months.forEach((m,k)=>{ if(m.paid) paidMonths++; else dueMonths.push(k); });
+    paid=paidMonths*monthlyAmount;
+    due=dueMonths.length*monthlyAmount;
+    dueCount=dueMonths.length;
+  } else {
+    const paidRows=fu.filter(f=>f.PaymentStatus==='Paid');
+    const dueRows=fu.filter(f=>f.PaymentStatus!=='Paid');
+    paid=paidRows.reduce((a,f)=>a+(+f.AmountDue||0),0);
+    due=dueRows.reduce((a,f)=>a+(+f.AmountDue||0),0);
+    dueCount=dueRows.length;
+  }
+  return {fu, attended, counted, rate: counted? Math.round(attended*100/counted):null, avg, scores, paid, due, dueCount,
+          monthly, monthlyAmount, paidMonths, dueMonths,
           last: fu.length? fu[fu.length-1]:null};
 }
 function groupLastSession(gid){
@@ -501,35 +539,32 @@ function showSheet({title,hint,message,sendHref}){
 function closeSheet(){ $('#sheet').hidden=true; }
 document.addEventListener('click',e=>{ if(e.target.closest('[data-close]')) closeSheet(); });
 
-function waFor(student,kind){
+function waFor(student){
   const g=groupOf(student), st=studentStats(student.StudentID);
-  const last=st.last;
-  if(kind==='auto'){
-    if(st.due>0) kind='dues';
-    else if(last&&last.AttendanceStatus==='Absent') kind='absent';
-    else if(last&&last.AttendanceStatus==='Late') kind='late';
-    else kind='score';
-  }
-  const absRec=[...st.fu].reverse().find(f=>f.AttendanceStatus==='Absent');
-  const lateRec=[...st.fu].reverse().find(f=>f.AttendanceStatus==='Late');
-  const sc=st.scores.length? st.scores[st.scores.length-1]:null;
-  const vars={
-    name: student.StudentName,
-    date: fmtDateFull(((kind==='absent'?absRec:kind==='late'?lateRec:sc)||last||{}).SessionDate||'') || 'آخر حصة',
-    group: g.GroupName||'',
-    scoreLine: sc? (sc.MaxScore? (sc.ExamScore+' من '+sc.MaxScore) : (''+sc.ExamScore)) : '—',
-    amount: money(st.due)
-  };
-  const tpl=(window.INFINITY_MESSAGES||{})[kind]||'';
+  const rec=st.last||{};
+  const L=window.INFINITY_LABELS||{attendance:{},homework:{},payment:{}};
+  const att=L.attendance[rec.AttendanceStatus]||'—';
+  const hw=L.homework[rec.HomeworkStatus]||'—';
+  const plan=st.monthly? ('شهري — '+money(st.monthlyAmount)+' ج في الشهر')
+                       : ('بالحصة — '+money(student.SubscriptionAmount)+' ج في الحصة');
+  const paidNow=rec.PaymentStatus==='Paid';
+  const mn=monthName(isoOf(rec.SessionDate).slice(0,7));
+  const pay=st.monthly? (paidNow? ('دفع شهر '+mn) : ('لم يدفع شهر '+mn))
+                      : (paidNow? (L.payment.paid||'دفع الحصة') : (L.payment.unpaid||'لم يدفع'));
+  const score=(rec.ExamScore!==''&&rec.ExamScore!=null)? (rec.ExamScore+' من '+(rec.MaxScore||20)) : '—';
+  const dues=st.due>0 ? ('\n💵 المتأخر: '+money(st.due)+' ج'+(st.monthly? (' ('+st.dueCount+' شهر)'):'')) : '';
+  const vars={ name:student.StudentName, group:g.GroupName||'', plan:plan, date:fmtDMY(rec.SessionDate)||'—',
+               attendance:att, homework:hw, score:score, payment:pay, dues:dues };
+  const tpl=(window.INFINITY_MESSAGES||{}).report||'';
   const msg=window.INFINITY_FILL? window.INFINITY_FILL(tpl,vars) : tpl;
   return {msg, num:waDigits(student.ParentPhone), ok:waComplete(student.ParentPhone)};
 }
-function openWa(student,kind,ev){
+function openWa(student,ev){
   if(ev) ev.stopPropagation();
-  const {msg,num,ok}=waFor(student,kind);
+  const {msg,num,ok}=waFor(student);
   const href=num? waLink(num,msg):'';
   showSheet({
-    title:'واتساب · '+student.StudentName,
+    title:'رسالة واتساب · '+student.StudentName,
     hint: ok? 'راجع الرسالة، وبعدين افتح واتساب وابعت بنفسك.'
              : 'الرقم ناقص في الملف الأصلي — راجعه في ملف الطالب قبل الإرسال.',
     message:msg, sendHref:href
@@ -636,7 +671,7 @@ function sRow(s){
 }
 view.addEventListener('click',e=>{
   const b=e.target.closest('[data-wa]');
-  if(b){ const s=S.sm.get(b.dataset.wa); if(s) openWa(s,'auto',e); }
+  if(b){ const s=S.sm.get(b.dataset.wa); if(s) openWa(s,e); }
 });
 
 /* ---------- session recording ---------- */
@@ -704,10 +739,14 @@ function viewSession(gid,dateISO){
 }
 function sessRow(s){
   const e=sess.entries.get(s.StudentID)||{};
+  const monthly=s.PaymentPlan==='Monthly';
+  const moneyCell=monthly
+    ? `<span class="pill gold">شهري · ${money(s.SubscriptionAmount)} ج/شهر</span>`
+    : `<div class="inp mini"><input data-amount="${s.StudentID}" type="number" inputmode="numeric" value="${esc(e.amount)}" placeholder="المبلغ"><span class="suffix">ج</span></div>`;
   return `<div class="sess">
     <div class="top">
       <b>${esc(s.StudentName)}</b>
-      <div class="inp mini"><input data-amount="${s.StudentID}" type="number" inputmode="numeric" value="${esc(e.amount)}" placeholder="المبلغ"><span class="suffix">ج</span></div>
+      ${moneyCell}
       <button class="wabtn ${waComplete(s.ParentPhone)?'':'warn'}" data-wa="${s.StudentID}" aria-label="واتساب">${icon('wa')}</button>
     </div>
     <div class="seg" data-seg="${s.StudentID}">
@@ -718,8 +757,8 @@ function sessRow(s){
     <div class="grid2" style="margin-top:8px">
       <div class="inp"><input data-score="${s.StudentID}" type="number" step="0.5" inputmode="decimal" value="${esc(e.score)}" placeholder="الدرجة من ${esc(sess.max||'')}"></div>
       <div class="toggle" data-paid="${s.StudentID}">
-        <button data-v="1" aria-pressed="${!!e.paid}">دفع</button>
-        <button data-v="0" aria-pressed="${!e.paid}">لم يدفع</button>
+        <button data-v="1" aria-pressed="${!!e.paid}">${monthly?'دفع الشهر':'دفع'}</button>
+        <button data-v="0" aria-pressed="${!e.paid}">${monthly?'لم يدفع الشهر':'لم يدفع'}</button>
       </div>
       <div class="toggle" data-hw="${s.StudentID}" style="grid-column:1/-1">
         <button data-v="Done" aria-pressed="${e.hw==='Done'}">الواجب تم</button>
@@ -757,7 +796,10 @@ document.addEventListener('click',e=>{
     en.hw=(en.hw===v?'':v); paintSeg(sid); queueSave(sid); return; }
   const pd=e.target.closest('[data-paid] button');
   if(pd){ const sid=pd.closest('[data-paid]').dataset.paid; const en=sess.entries.get(sid);
-    en.paid=(pd.dataset.v==='1'); if(en.paid&&!en.amount) en.amount=(S.sm.get(sid)||{}).SubscriptionAmount||'';
+    const stu=S.sm.get(sid)||{};
+    en.paid=(pd.dataset.v==='1');
+    if(en.paid&&!en.amount) en.amount=stu.SubscriptionAmount||'';
+    if(stu.PaymentPlan==='Monthly') en.amount=stu.SubscriptionAmount||'';
     paintSeg(sid); queueSave(sid); return; }
 });
 document.addEventListener('input',e=>{
@@ -855,25 +897,21 @@ function viewStudent(sid){
       <div class="chips">
         <span class="pill">${s.StudentStatus==='Active'?'نشط':esc(s.StudentStatus)}</span>
         <span class="pill">${esc(s.PaymentPlan||'')}</span>
-        <span class="pill">${money(s.SubscriptionAmount)} ج</span>
+        <span class="pill">${st.monthly? money(s.SubscriptionAmount)+' ج / شهر' : money(s.SubscriptionAmount)+' ج / حصة'}</span>
       </div>
     </div>
     <div class="stats" style="margin-top:10px">
       <div class="stat ${st.rate!=null&&st.rate<70?'bad':''}"><div class="k">الحضور · ${st.attended} من ${st.counted}</div><div class="v">${st.rate==null?'—':st.rate+'<small>%</small>'}</div></div>
       <div class="stat"><div class="k">متوسط الدرجات</div><div class="v">${st.avg==null?'—':st.avg.toFixed(1)}<small> من ${mx}</small></div></div>
       <div class="stat"><div class="k">مدفوع</div><div class="v">${money(st.paid)}<small> ج</small></div></div>
-      <div class="stat ${st.due?'bad':''}"><div class="k">متأخرات · ${st.dueCount} حصة</div><div class="v">${money(st.due)}<small> ج</small></div></div>
+      <div class="stat ${st.due?'bad':''}"><div class="k">متأخرات · ${st.dueCount} ${st.monthly?'شهر':'حصة'}</div><div class="v">${money(st.due)}<small> ج</small></div></div>
     </div>
     <div class="section"><span class="dot"></span><h2>واتساب ولي الأمر</h2></div>
     <div class="card">
       <div class="kv"><span class="lbl">الرقم في الملف</span><b dir="ltr">${esc(s.ParentPhone||'—')}</b></div>
       ${waComplete(s.ParentPhone)?'':'<div class="tiny" style="color:#8a6420;margin-top:7px">الرقم ناقص في الملف الأصلي — راجعه قبل الإرسال.</div>'}
-      <div class="rowbtns" style="margin-top:11px">
-        <button class="btn sm" data-wa-kind="absent" data-sid="${sid}">${icon('wa')}غياب</button>
-        <button class="btn sm btn-ghost" data-wa-kind="score" data-sid="${sid}">درجة</button>
-        ${st.due?`<button class="btn sm btn-ghost" data-wa-kind="dues" data-sid="${sid}">متأخرات ${money(st.due)} ج</button>`:''}
-        <button class="btn sm btn-ghost" data-wa-kind="late" data-sid="${sid}">تأخير</button>
-      </div>
+      <button class="btn btn-block" style="margin-top:11px" data-wa-kind="report" data-sid="${sid}">${icon('wa')}رسالة واتساب لولي الأمر</button>
+      <div class="tiny mut" style="margin-top:8px">تقرير الحصة: الحضور والواجب والدرجة وحالة الدفع${st.due?' والمتأخر':''} — بتراجعها قبل الإرسال.</div>
     </div>
     <div class="section"><span class="dot"></span><h2>آخر الدرجات</h2><span class="count">${st.scores.length} امتحان</span></div>
     <div class="card">
@@ -896,7 +934,7 @@ function viewStudent(sid){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-wa-kind]');
-  if(b){ const s=S.sm.get(b.dataset.sid); if(s) openWa(s,b.dataset.waKind,e); }
+  if(b){ const s=S.sm.get(b.dataset.sid); if(s) openWa(s,e); }
 });
 
 /* ---------- reports ---------- */
@@ -948,7 +986,7 @@ function viewReport(gid){
     </div>
     <div class="section"><span class="dot"></span><h2>متأخرات</h2><span class="count">${dues.length}</span></div>
     <div class="card">
-      ${dues.length? dues.map(r=>`<div class="srow"><div class="sname"><b>${esc(r.s.StudentName)}</b><small>${money(r.st.due)} ج · ${r.st.dueCount} حصة · ${esc(r.s.PaymentPlan||'')}</small></div>${waBtn(r.s,'dues')}</div>`).join('')
+      ${dues.length? dues.map(r=>`<div class="srow"><div class="sname"><b>${esc(r.s.StudentName)}</b><small>${money(r.st.due)} ج · ${r.st.dueCount} ${r.st.monthly?'شهر':'حصة'} · ${esc(r.s.PaymentPlan||'')}</small></div>${waBtn(r.s,'dues')}</div>`).join('')
         :'<div class="empty">مفيش متأخرات</div>'}
     </div>
     ${low.length?`<div class="section"><span class="dot"></span><h2>أقل من 50% في آخر امتحان</h2><span class="count">${low.length}</span></div>
