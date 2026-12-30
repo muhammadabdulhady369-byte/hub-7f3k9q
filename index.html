@@ -577,7 +577,7 @@ function waFor(student){
   const att=L.attendance[rec.AttendanceStatus]||'لم يُسجَّل';
   const hw=L.homework[rec.HomeworkStatus]||'لم يُسجَّل';
   const plan=st.monthly? 'باقة شهرية'
-                       : ('بالحصة — '+money(student.SubscriptionAmount)+' ج في الحصة');
+                       : 'بالحصة';
   const paidNow=rec.PaymentStatus==='Paid';
   const recDate=isoOf(rec.SessionDate);
   const idx=sessionIndexInMonth(student,recDate);
