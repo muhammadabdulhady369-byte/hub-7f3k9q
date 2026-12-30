@@ -223,6 +223,10 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .msgbox{background:#f8f7f2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13.5px;white-space:pre-wrap;max-height:38vh;overflow:auto;direction:rtl;unicode-bidi:plaintext;text-align:right}
 .sheet-actions{display:flex;gap:9px;margin-top:13px;position:sticky;bottom:0;background:#fff;padding-top:10px;padding-bottom:2px;z-index:2}
 .sheet-actions .btn{flex:1}
+.wainput{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font-size:13px;
+  background:#fff;text-align:left;direction:ltr;font-family:inherit;color:var(--ink)}
+.wainput:focus{outline:none;border-color:var(--pine-line);box-shadow:0 0 0 3px rgba(30,77,66,.07)}
+
 /* group picker (نقل طالب) */
 .xlist{display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto;padding-bottom:2px}
 .xrow{display:flex;align-items:center;gap:9px;width:100%;text-align:right;background:#fff;
@@ -293,6 +297,23 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div id="pick-list" class="xlist"></div>
     <div class="sheet-actions">
       <button class="btn btn-ghost" data-pickclose="1">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="wadlg" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop" data-waclose="1"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grab"></div>
+    <h3 id="wa-title">لينك جروب واتساب</h3>
+    <p class="sheet-hint" id="wa-hint"></p>
+    <input id="wa-input" class="wainput" type="text" inputmode="url" dir="ltr" placeholder="https://chat.whatsapp.com/..." autocomplete="off" spellcheck="false">
+    <div id="wa-extra" style="display:none;margin-top:9px">
+      <button class="btn btn-ghost btn-block" style="color:var(--brick);border-color:#ecd6d3" data-wadel="1">مسح اللينك</button>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" data-waclose="1">إلغاء</button>
+      <button class="btn" id="wa-save">حفظ</button>
     </div>
   </div>
 </div>
@@ -707,10 +728,12 @@ function viewGroup(gid){
       <div class="page-sub">${esc(stageAr(g.Stage))} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))} · ${studs.length} طالب</div>
     </div>
     <a class="btn btn-block" href="#/s/${gid}" style="margin-bottom:8px">${icon('check')}تسجيل حصة</a>
-    <div class="grid2" style="margin-bottom:14px">
+    <div class="grid2" style="margin-bottom:8px">
       <a class="btn btn-ghost" href="#/r/${gid}">تقرير المجموعة</a>
-      ${g.WhatsAppLink?`<a class="btn btn-ghost" href="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">جروب واتساب</a>`:'<span class="btn btn-ghost" style="opacity:.45">مفيش جروب</span>'}
+      ${g.WhatsAppLink?`<a class="btn btn-ghost" href="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">${icon('wa')}فتح الجروب</a>`
+                      :`<button class="btn btn-ghost" data-walink="${gid}">${icon('wa')}ضيف لينك الجروب</button>`}
     </div>
+    ${g.WhatsAppLink?`<button class="btn btn-ghost btn-block" style="margin-bottom:14px" data-walink="${gid}">تعديل اللينك</button>`:''}
     <div class="grid2" style="margin-bottom:14px">
       <button class="btn btn-ghost" data-rename="${gid}">تعديل الاسم</button>
       <button class="btn btn-ghost" style="color:var(--brick);border-color:#ecd6d3" data-delgroup="${gid}">مسح المجموعة</button>
@@ -1202,11 +1225,69 @@ document.addEventListener('click',e=>{
   const r=e.target.closest('[data-rename]'); if(r){ renameGroup(r.dataset.rename); return; }
   const d=e.target.closest('[data-delgroup]'); if(d){ deleteGroup(d.dataset.delgroup); return; }
   const am=e.target.closest('[data-editamt]'); if(am){ editAmount(am.dataset.editamt); return; }
+  const wl=e.target.closest('[data-walink]'); if(wl){ openWaLink(wl.dataset.walink); return; }
+  if(e.target.closest('[data-waclose]')){ closeWaLink(); return; }
+  if(e.target.closest('[data-wadel]')){ deleteWaLink(); return; }
+  if(e.target.closest('#wa-save')){ saveWaLink(); return; }
   const xf=e.target.closest('[data-xfer]'); if(xf){ openTransfer(xf.dataset.xfer); return; }
   const xp=e.target.closest('[data-xfer-pick]'); if(xp){ pickTransfer(xp.dataset.xferPick, xp.dataset.sid); return; }
   if(e.target.closest('[data-pickclose]')) closePick();
 });
 boot();
+
+/* ---------- لينك جروب واتساب للمجموعة ---------- */
+let waTarget='';
+function cleanWaLink(raw){
+  const t=String(raw||'');
+  const m=/https?:\/\/[^\s"'<>]+/i.exec(t);
+  if(m) return m[0];
+  const v=t.replace(/\s+/g,'').trim();
+  if(!v) return '';
+  return /^https?:\/\//i.test(v)? v : 'https://'+v;
+}
+function closeWaLink(){ const d=$('#wadlg'); if(d) d.hidden=true; }
+function openWaLink(gid){
+  const g=S.gm.get(gid); if(!g) return;
+  waTarget=gid;
+  $('#wa-title').textContent='لينك جروب واتساب · '+(g.GroupName||'');
+  $('#wa-hint').textContent= g.WhatsAppLink? 'تقدر تعدّله أو تمسحه.' : 'الصق لينك جروب واتساب للمجموعة.';
+  $('#wa-input').value=g.WhatsAppLink||'';
+  $('#wa-extra').style.display=g.WhatsAppLink? '':'none';
+  $('#wadlg').hidden=false;
+  setTimeout(()=>{ const i=$('#wa-input'); if(i) i.focus(); },80);
+}
+async function applyWaLink(gid,v){
+  const g=S.gm.get(gid); if(!g) return;
+  g.WhatsAppLink=v;
+  await DB.put('groups',g);
+  await loadAll();
+  closeWaLink();
+  toast('اتحفظ لينك الجروب');
+  route();
+}
+function saveWaLink(){
+  const g=S.gm.get(waTarget); if(!g) return;
+  const v=cleanWaLink($('#wa-input').value);
+  if(!v){ toast('اكتب لينك الأول'); return; }
+  if(!/chat\.whatsapp\.com/i.test(v)){
+    closeWaLink();
+    confirmSheet({title:'تأكيد اللينك',hint:'مش شكله لينك جروب واتساب — بس أقدر أحفظه زي ما هو.',
+      message:'اللينك مش شكله لينك جروب واتساب — أحفظه برضه؟\n'+v,
+      confirmLabel:'احفظ برضه', onConfirm:()=>applyWaLink(g.GroupID,v)});
+    return;
+  }
+  applyWaLink(g.GroupID,v);
+}
+function deleteWaLink(){
+  const g=S.gm.get(waTarget); if(!g) return;
+  closeWaLink();
+  confirmSheet({title:'مسح لينك الجروب',hint:'اللينك هيتمسح من المجموعة — تقدر تضيفه تاني في أي وقت.',
+    message:'تأكيد مسح لينك جروب «'+(g.GroupName||'')+'»؟', confirmLabel:'امسح',
+    onConfirm: async ()=>{ g.WhatsAppLink=''; await DB.put('groups',g); await loadAll(); toast('اتمسح لينك الجروب'); route(); }});
+}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter' && e.target && e.target.id==='wa-input'){ e.preventDefault(); saveWaLink(); }
+});
 
 /* ---------- نقل طالب لمجموعة تانية ---------- */
 function closePick(){ const p=$('#pick'); if(p) p.hidden=true; }
