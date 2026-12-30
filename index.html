@@ -241,6 +241,17 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .mname{font-size:13px;font-weight:700;display:flex;align-items:baseline;gap:6px;justify-content:space-between}
 .mchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 
+.stmtwrap{background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px;max-height:46vh;overflow:auto}
+.stmtwrap canvas{width:100%;height:auto;display:block;border-radius:8px}
+#stmt-preview{width:100%}
+.noteadd{display:flex;gap:8px;margin-bottom:10px}
+.noteadd input{flex:1;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13px;background:#fff;font-family:inherit}
+.noteadd input:focus{outline:none;border-color:var(--pine-line);box-shadow:0 0 0 3px rgba(30,77,66,.07)}
+.noterow{position:relative;padding-left:26px}
+.delbtn{position:absolute;left:0;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#a9a294;
+  font-size:19px;line-height:1;padding:2px 6px;border-radius:8px}
+.delbtn:active{background:#f2efe6;color:var(--brick)}
+
 .formbody{max-height:56vh;overflow:auto;padding-bottom:2px}
 .field{margin-bottom:10px}
 .field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
@@ -323,6 +334,24 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
     <div id="pick-list" class="xlist"></div>
     <div class="sheet-actions">
       <button class="btn btn-ghost" data-pickclose="1">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="stmtdlg" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop" data-stmtclose="1"></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-grab"></div>
+    <h3 id="stmt-title">كشف حساب</h3>
+    <div class="monthbar" style="margin:8px 0 10px">
+      <button class="btn sm btn-ghost" id="stmt-prev" style="transform:scaleX(-1)" aria-label="الشهر السابق"></button>
+      <b id="stmt-month"></b>
+      <button class="btn sm btn-ghost" id="stmt-next" aria-label="الشهر التالي"></button>
+    </div>
+    <div class="stmtwrap"><canvas id="stmt-canvas" width="1080" height="1460"></canvas></div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" id="stmt-save">تنزيل الصورة</button>
+      <button class="btn" id="stmt-share">ابعتها واتساب</button>
     </div>
   </div>
 </div>
@@ -582,7 +611,10 @@ async function loadAll(){
   S.byStudent.forEach(arr=>arr.sort((a,b)=>(isoOf(a.SessionDate)||'').localeCompare(isoOf(b.SessionDate)||'')));
   S.byGroup.forEach(arr=>arr.sort((a,b)=>a.StudentName.localeCompare(b.StudentName,'ar')));
 }
-function groupStudents(gid){ return S.byGroup.get(gid)||[]; }
+function isArchived(s){ return !!(s&&s.ArchivedAt); }
+function activeStudents(){ return S.students.filter(s=>!isArchived(s)); }
+function archivedStudents(){ return S.students.filter(s=>isArchived(s)); }
+function groupStudents(gid){ return (S.byGroup.get(gid)||[]).filter(s=>!isArchived(s)); }
 function studentFollowups(sid){ return S.byStudent.get(sid)||[]; }
 function groupOf(s){ return S.gm.get(s.GroupID)||{GroupID:s.GroupID,GroupName:'مجموعة غير معروفة',Stage:s.Stage,Day:'',Time:'',WhatsAppLink:''}; }
 
@@ -765,6 +797,8 @@ function route(){
   if(parts[0]==='r'&&parts[1]) return viewReport(parts[1]);
   if(parts[0]==='report') return viewReportPicker();
   if(parts[0]==='month') return viewMonth(parts[1]||'');
+  if(parts[0]==='pre'&&parts[1]) return viewPre(parts[1]);
+  if(parts[0]==='archived') return viewArchived();
   if(parts[0]==='session') return viewSessionPicker();
   if(parts[0]==='search') return viewSearch();
   if(parts[0]==='more') return viewMore();
@@ -817,7 +851,7 @@ function viewGroups(){
   view.innerHTML=`
     <div class="page-head">
       <h1 class="page-title">المجموعات</h1>
-      <div class="page-sub">${S.groups.length} مجموعة · ${S.students.length} طالب · ${S.followups.length} سجل متابعة</div>
+      <div class="page-sub">${S.groups.length} مجموعة · ${activeStudents().length} طالب · ${S.followups.length} سجل متابعة</div>
     </div>
     <button class="btn btn-block" style="margin-bottom:6px" data-newgroup="1">${icon('plus')}مجموعة جديدة</button>
     ${body||'<div class="empty">لا توجد مجموعات</div>'}`;
@@ -836,6 +870,7 @@ function viewGroup(gid){
       <div class="page-sub">${esc(stageAr(g.Stage))} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))} · ${studs.length} طالب</div>
     </div>
     <a class="btn btn-block" href="#/s/${gid}" style="margin-bottom:8px">${icon('check')}تسجيل حصة</a>
+    <a class="btn btn-ghost btn-block" href="#/pre/${gid}" style="margin-bottom:8px">قبل الحصة — مين محتاج متابعة</a>
     <div class="grid2" style="margin-bottom:8px">
       <a class="btn btn-ghost" href="#/r/${gid}">تقرير المجموعة</a>
       ${g.WhatsAppLink?`<a class="btn btn-ghost" href="${esc(g.WhatsAppLink)}" data-wagroup="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">${icon('wa')}فتح الجروب</a>`
@@ -1133,11 +1168,13 @@ function viewStudent(sid){
       <div class="sub">${esc(stageAr(s.Stage))} · ${esc(g.GroupName||'')} · ${esc(DAYS_AR[g.Day]||'')} ${esc(timeLabel(g))}</div>
       <div class="herobtns">
         <button class="herobtn" data-editstudent="${s.StudentID}">${icon('edit')}تعديل بيانات</button>
+        <button class="herobtn" data-stmt="${s.StudentID}">${icon('down')}كشف حساب</button>
         <button class="herobtn" data-xfer="${s.StudentID}">${icon('swap')}نقل لمجموعة</button>
       </div>
       <div class="chips">
         ${badges(s)}
         <span class="pill">${s.StudentStatus==='Active'?'نشط':esc(s.StudentStatus)}</span>
+        ${isArchived(s)?'<span class="pill red">محذوف</span>':''}
         <span class="pill">${planAr(s)}</span>
         <span class="pill">${st.monthly? money(s.SubscriptionAmount)+' ج / شهر' : money(s.SubscriptionAmount)+' ج / حصة'}</span>
       </div>
@@ -1179,14 +1216,292 @@ function viewStudent(sid){
           <b dir="ltr">${f.ExamScore!==''?esc(f.ExamScore)+'/'+esc(f.MaxScore||20):'—'}</b></div>`;
       }).join('')||'<div class="empty">مفيش حصص مسجلة</div>'}
     </div>
-    <div class="section"><span class="dot"></span><h2>ملاحظات</h2></div>
-    <div class="card">${uniq.length? uniq.slice(0,6).map(n=>`<div class="kv"><span class="lbl">${n.d?fmtDateFull(n.d):'ملاحظة الطالب'}</span><b style="font-weight:600;text-align:left;max-width:60%">${esc(n.t)}</b></div>`).join('') : '<div class="empty">مفيش ملاحظات</div>'}</div>
+    <div class="section"><span class="dot"></span><h2>ملاحظات</h2><span class="count">${notesOf(s).length}</span></div>
+    <div class="card">
+      <div class="noteadd">
+        <input id="noteinput" type="text" placeholder="اكتب ملاحظة… (بتتحفظ بتاريخ النهاردة)" autocomplete="off">
+        <button class="btn sm" id="noteadd" data-noteadd="${sid}">إضافة</button>
+      </div>
+      ${notesOf(s).map(n=>`<div class="kv noterow"><span class="mut tiny">${fmtDateFull(n.date)}</span>
+        <b style="font-weight:600;text-align:left;max-width:66%">${esc(n.text)}</b>
+        <button class="delbtn" data-notedel="${esc(n.id)}" data-sid="${sid}" aria-label="مسح الملاحظة">×</button></div>`).join('')
+        ||'<div class="empty">مفيش ملاحظات لسه</div>'}
+      ${s.Note?`<div class="kv" style="border-top:1px dashed var(--line);margin-top:6px;padding-top:8px"><span class="lbl">ملاحظة من الملف الأصلي</span><b style="font-weight:600;text-align:left;max-width:60%">${esc(s.Note)}</b></div>`:''}
+    </div>
+    <div class="section"><span class="dot"></span><h2>${isArchived(s)?'الطالب محذوف':'حذف الطالب'}</h2></div>
+    <div class="card">
+      ${isArchived(s)
+        ? `<div class="tiny mut" style="margin-bottom:9px">متشال من القوايم والتقارير من ${fmtDateFull(s.ArchivedAt)} — سجلاته كلها محفوظة.</div>
+           <button class="btn btn-block" data-unarchive="${sid}">${icon('check')}رجّع الطالب</button>`
+        : `<div class="tiny mut" style="margin-bottom:9px">لو الطالب مشي: بيتشال من كل القوايم والتقارير ورسايل واتساب، وسجلاته ودرجاته بتفضل محفوظة ومربوطة بكوده.</div>
+           <button class="btn btn-ghost btn-block" style="color:var(--brick);border-color:#e7cfcb" data-archive="${sid}">حذف الطالب</button>`}
+    </div>
   `;
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-wa-kind]');
   if(b){ const s=S.sm.get(b.dataset.sid); if(s) openWa(s,e); }
 });
+
+/* ---------- سجل ملاحظات الطالب ---------- */
+function notesOf(s){
+  const arr=(s&&s.NotesLog)? s.NotesLog.slice() : [];
+  return arr.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+}
+async function addNote(sid){
+  const s=S.sm.get(sid); if(!s) return;
+  const inp=$('#noteinput'); const v=(inp&&inp.value||'').trim();
+  if(!v){ toast('اكتب الملاحظة الأول'); return; }
+  s.NotesLog=(s.NotesLog||[]).concat([{id:'n'+Date.now().toString(36), date:toISO(new Date()), text:v}]);
+  await DB.put('students',s);
+  await loadAll();
+  toast('اتحفظت الملاحظة');
+  route();
+}
+async function delNote(sid,id){
+  const s=S.sm.get(sid); if(!s) return;
+  s.NotesLog=(s.NotesLog||[]).filter(n=>n.id!==id);
+  await DB.put('students',s);
+  await loadAll();
+  toast('اتمسحت الملاحظة');
+  route();
+}
+
+/* ---------- قبل الحصة ---------- */
+function preLists(gid){
+  const absent=[],drop=[],due=[];
+  groupStudents(gid).forEach(s=>{
+    const fu=studentFollowups(s.StudentID);
+    const att=fu.filter(f=>['Present','Absent','Late'].includes(f.AttendanceStatus));
+    const last3=att.slice(-3);
+    if(last3.length===3 && last3.every(f=>f.AttendanceStatus==='Absent')) absent.push({s, last:last3[2].SessionDate, n:3});
+    const sc=fu.filter(f=>f.ExamScore!==''&&f.ExamScore!=null&&!isNaN(+f.ExamScore));
+    if(sc.length>=6){
+      const a=sc.slice(-6,-3).reduce((x,f)=>x+ +f.ExamScore,0)/3;
+      const b=sc.slice(-3).reduce((x,f)=>x+ +f.ExamScore,0)/3;
+      if(a-b>=2) drop.push({s, from:a, to:b});
+    }
+    const st=studentStats(s.StudentID);
+    if(st.due>0) due.push({s, due:st.due, count:st.dueCount, monthly:st.monthly});
+  });
+  return {absent,drop,due};
+}
+function viewPre(gid){
+  setTab('groups');
+  const g=S.gm.get(gid); if(!g){ location.hash='#/groups'; return; }
+  setCrumb('قبل الحصة · '+g.GroupName);
+  const {absent,drop,due}=preLists(gid);
+  const row=(s,right)=>`<a class="mline" href="#/p/${s.StudentID}">
+      <div class="mname"><span>${esc(s.StudentName)}</span><span class="mut tiny">${right||''}</span></div>
+    </a>`;
+  const sect=(title,list,render)=>`
+    <div class="section"><span class="dot"></span><h2>${title}</h2><span class="count">${list.length}</span></div>
+    <div class="card mlist">${list.length? list.map(render).join('') : '<div class="empty">تمام — مفيش حد هنا</div>'}</div>`;
+  view.innerHTML=`
+    <div class="page-head"><div><h1 class="page-title">قبل الحصة</h1>
+      <div class="page-sub">${esc(g.GroupName)} · ${esc(stageAr(g.Stage))} · ${groupStudents(gid).length} طالب</div></div></div>
+    ${sect('غايب ٣ حصص أو أكتر', absent, x=>row(x.s, 'آخرها '+fmtDate(x.last)))}
+    ${sect('درجاته نازلة', drop, x=>row(x.s, 'من '+x.from.toFixed(1)+' لـ'+x.to.toFixed(1)))}
+    ${sect('عليه فلوس', due, x=>row(x.s, money(x.due)+' ج · '+x.count+(x.monthly?' شهر':' حصة')))}
+    <a class="btn btn-ghost btn-block" style="margin-top:6px" href="#/s/${gid}">تسجيل حصة</a>`;
+}
+
+/* ---------- حذف (أرشفة) الطالب ---------- */
+function archiveStudent(sid){
+  const s=S.sm.get(sid); if(!s) return;
+  const g=groupOf(s);
+  confirmSheet({
+    title:'حذف الطالب',
+    hint:'هيتشال من قوايم المجموعة والحضور والتقرير الشهري ورسايل واتساب.',
+    message:s.StudentName+' — '+ (g.GroupName||'') +'\nسجلاته هتفضل محفوظة وتقدر ترجّعه في أي وقت.',
+    confirmLabel:'احذفه',
+    onConfirm: async ()=>{
+      s.ArchivedAt=toISO(new Date());
+      await DB.put('students',s);
+      await loadAll();
+      toast('اتحذف '+s.StudentName+' — سجلاته محفوظة');
+      location.hash = g.GroupID? '#/g/'+g.GroupID : '#/groups';
+      route();
+    }
+  });
+}
+async function unarchiveStudent(sid){
+  const s=S.sm.get(sid); if(!s) return;
+  s.ArchivedAt='';
+  await DB.put('students',s);
+  await loadAll();
+  toast('رجع '+s.StudentName);
+  route();
+}
+function viewArchived(){
+  setTab('more'); setCrumb('طلاب محذوفين');
+  const list=archivedStudents().sort((a,b)=>String(b.ArchivedAt||'').localeCompare(String(a.ArchivedAt||'')));
+  view.innerHTML=`
+    <div class="page-head"><div><h1 class="page-title">طلاب محذوفين</h1>
+      <div class="page-sub">${list.length} طالب — سجلاتهم كلها محفوظة</div></div></div>
+    <div class="card mlist">${list.length? list.map(s=>{
+      const g=groupOf(s);
+      return `<div class="mline" style="display:flex;align-items:center;gap:10px">
+        <div style="flex:1;min-width:0">
+          <div class="mname"><span>${esc(s.StudentName)}</span><span class="mut tiny">${esc(g.GroupName||'')}</span></div>
+          <div class="tiny mut" style="margin-top:4px">اتحذف في ${s.ArchivedAt?fmtDateFull(s.ArchivedAt):'—'} · ${studentFollowups(s.StudentID).length} سجل محفوظ</div>
+        </div>
+        <button class="btn sm btn-ghost" data-unarchive="${s.StudentID}">رجّع</button>
+      </div>`;
+    }).join('') : '<div class="empty">مفيش طلاب محذوفين</div>'}</div>
+    <a class="btn btn-ghost btn-block" style="margin-top:10px" href="#/more">رجوع للمزيد</a>`;
+}
+
+/* ---------- كشف حساب (صورة) ---------- */
+let stmtSid='', stmtYM='', stmtBlob=null, stmtUrl='';
+function stmtData(sid,ym){
+  const s=S.sm.get(sid)||{};
+  const g=groupOf(s);
+  const fu=studentFollowups(sid).filter(f=>isoOf(f.SessionDate).slice(0,7)===ym);
+  const counted=fu.filter(f=>['Present','Absent','Late'].includes(f.AttendanceStatus)).length;
+  const attended=fu.filter(f=>f.AttendanceStatus==='Present'||f.AttendanceStatus==='Late').length;
+  const sc=fu.filter(f=>f.ExamScore!==''&&f.ExamScore!=null&&!isNaN(+f.ExamScore));
+  const avg=sc.length? sc.reduce((a,f)=>a+ +f.ExamScore,0)/sc.length : null;
+  const st=studentStats(sid);
+  const paid=fu.some(f=>f.PaymentStatus==='Paid');
+  let monthDue=0;
+  if(st.monthly){ monthDue = paid? 0 : (+s.SubscriptionAmount||0); }
+  else { monthDue = fu.filter(f=>f.PaymentStatus!=='Paid').reduce((a,f)=>a+(+f.AmountDue||0),0); }
+  return {s,g,ym,sessions:fu.length,counted,attended,avg,paid,monthDue,st};
+}
+function drawStatement(canvas, d){
+  const W=1080, P=64;
+  const fu=studentFollowups(d.s.StudentID).filter(f=>isoOf(f.SessionDate).slice(0,7)===d.ym)
+    .sort((a,b)=>isoOf(a.SessionDate).localeCompare(isoOf(b.SessionDate)));
+  const lastRows=fu.slice(-5).reverse();
+  const showPay=(d.sessions>0)||(d.st.due>0);
+  const extraDue=d.st.due>d.monthDue+0.5;
+  const payH= showPay? (extraDue? 282 : 234) : 0;
+  const listH=lastRows.length? (84+lastRows.length*58) : 96;
+  const H=250+40+190+24+2*(150+24)+24+payH+listH+96;
+  canvas.width=W; canvas.height=H;
+  const c=canvas.getContext('2d');
+  c.direction='rtl'; c.textAlign='right'; c.textBaseline='alphabetic';
+  const pine='#1e4d42', gold='#a9843c', cream='#f6f4ef', muted='#71766b', line='#e6e1d6', brick='#8a3a32';
+  const rr=(x,y,w,h,r)=>{ c.beginPath(); if(c.roundRect) c.roundRect(x,y,w,h,r); else c.rect(x,y,w,h); };
+  const cardBox=(x,y,w,h)=>{ c.fillStyle='#fff'; c.strokeStyle=line; c.lineWidth=2; rr(x,y,w,h,22); c.fill(); c.stroke(); };
+  c.fillStyle=cream; c.fillRect(0,0,W,H);
+  // header
+  c.fillStyle=pine; c.fillRect(0,0,W,250);
+  c.textAlign='center';
+  c.fillStyle='#f2efe6'; c.font='800 64px Cairo, sans-serif'; c.fillText('Infinity Hub', W/2, 108);
+  c.fillStyle='#c6d8cf'; c.font='600 30px Cairo, sans-serif'; c.fillText('The Infinity Series · محمد عبد الهادي', W/2, 158);
+  c.fillStyle=gold; c.font='700 34px Cairo, sans-serif'; c.fillText('كشف حساب · '+monthName(d.ym), W/2, 214);
+  // student
+  c.textAlign='right';
+  cardBox(P,290,W-2*P,190);
+  c.fillStyle=pine; c.font='800 46px Cairo, sans-serif'; c.fillText(d.s.StudentName||'', W-P-28, 366);
+  c.fillStyle=muted; c.font='500 30px Cairo, sans-serif';
+  c.fillText((stageAr(d.s.Stage)||'')+' · '+(d.g.GroupName||''), W-P-28, 424);
+  // stats
+  const stats=[
+    ['الحضور', d.counted? (d.attended+' من '+d.counted) : 'لا يوجد'],
+    ['الغياب', d.counted? String(d.counted-d.attended) : '—'],
+    ['متوسط الدرجات', d.avg!=null? d.avg.toFixed(1) : 'لا يوجد امتحان'],
+    ['حصص الشهر', String(d.sessions)]
+  ];
+  const cw=(W-2*P-24)/2, ch=150;
+  stats.forEach((it,i)=>{
+    const x=W-P-(i%2)*(cw+24)-cw, y=510+Math.floor(i/2)*(ch+24);
+    cardBox(x,y,cw,ch);
+    c.textAlign='right'; c.fillStyle=muted; c.font='600 26px Cairo, sans-serif'; c.fillText(it[0], x+cw-24, y+52);
+    c.fillStyle=pine; c.font='800 44px Cairo, sans-serif'; c.fillText(it[1], x+cw-24, y+112);
+  });
+  let y0=510+2*(ch+24)+10;
+  // payment
+  if(showPay){
+    const extra=d.st.due>d.monthDue+0.5;
+    const ph= extra? 258 : 210;
+    cardBox(P,y0,W-2*P,ph);
+    c.textAlign='right'; c.fillStyle=muted; c.font='600 26px Cairo, sans-serif';
+    c.fillText('حالة الدفع', W-P-28, y0+54);
+    const paidTxt=d.st.monthly? (d.paid? 'دفع الشهر' : 'لم يدفع الشهر') : (d.paid? 'دفع' : 'لم يدفع');
+    c.fillStyle= d.paid? pine : brick; c.font='800 42px Cairo, sans-serif'; c.fillText(paidTxt, W-P-28, y0+110);
+    c.textAlign='right'; c.fillStyle=muted; c.font='600 26px Cairo, sans-serif'; c.fillText('مطلوب الشهر', W-P-28, y0+164);
+    c.textAlign='left'; c.fillStyle= d.monthDue>0? brick : pine; c.font='800 38px Cairo, sans-serif';
+    c.fillText(d.monthDue>0? (money(d.monthDue)+' ج') : 'لا شيء', P+28, y0+164);
+    if(extra){
+      c.textAlign='right'; c.fillStyle=muted; c.font='600 24px Cairo, sans-serif'; c.fillText('إجمالي المتأخرات', W-P-28, y0+220);
+      c.textAlign='left'; c.fillStyle=brick; c.font='800 32px Cairo, sans-serif'; c.fillText(money(d.st.due)+' ج', P+28, y0+220);
+    }
+    y0+=ph+24;
+  }
+  // last sessions
+  c.textAlign='right';
+  if(!lastRows.length){
+    cardBox(P,y0,W-2*P,84);
+    c.fillStyle=muted; c.font='600 30px Cairo, sans-serif'; c.fillText('مفيش حصص مسجلة في الشهر ده', W-P-28, y0+52);
+    y0+=96;
+  } else {
+    const h=84+lastRows.length*58;
+    cardBox(P,y0,W-2*P,h);
+    c.fillStyle=pine; c.font='700 28px Cairo, sans-serif'; c.fillText('آخر حصص الشهر', W-P-28, y0+40);
+    lastRows.forEach((f,i)=>{
+      const yy=y0+84+i*58;
+      const a=f.AttendanceStatus;
+      const label=a==='Present'?'حاضر':a==='Absent'?'غايب':a==='Late'?'متأخر':a==='transfered'?'منقول':'—';
+      c.fillStyle= a==='Absent'? brick : (a==='Present'||a==='Late')? pine : muted;
+      c.font='700 28px Cairo, sans-serif'; c.textAlign='right';
+      c.fillText(fmtDateFull(f.SessionDate), W-P-28, yy);
+      c.textAlign='center'; c.fillText(label, W/2+40, yy);
+      c.textAlign='left'; c.fillStyle=muted; c.font='600 28px Cairo, sans-serif';
+      c.fillText(f.ExamScore!==''&&f.ExamScore!=null? (f.ExamScore+' / '+(f.MaxScore||20)) : '—', P+28, yy);
+    });
+    y0+=h+12;
+  }
+  // footer
+  c.textAlign='center'; c.fillStyle=muted; c.font='500 24px Cairo, sans-serif';
+  c.fillText('صورة من برنامج Infinity Hub — بيانات المجموعة والحضور والدرجات', W/2, H-58);
+  c.fillStyle=gold; c.fillRect(W/2-60, H-40, 120, 4);
+}
+async function renderStatement(){
+  const cv=$('#stmt-canvas');
+  if(!cv) return;
+  try{ await document.fonts.load('800 40px Cairo'); await document.fonts.load('600 30px Cairo'); }catch(e){}
+  drawStatement(cv, stmtData(stmtSid, stmtYM));
+  cv.toBlob(b=>{
+    if(stmtUrl) URL.revokeObjectURL(stmtUrl);
+    stmtBlob=b; stmtUrl=URL.createObjectURL(b);
+    const img=$('#stmt-preview'); if(img) img.src=stmtUrl;
+    const m=$('#stmt-month'); if(m) m.textContent=monthName(stmtYM);
+  },'image/png');
+}
+function openStatement(sid){
+  const s=S.sm.get(sid); if(!s) return;
+  stmtSid=sid; stmtYM=currentYM();
+  $('#stmt-title').textContent='كشف حساب · '+s.StudentName;
+  $('#stmtdlg').hidden=false;
+  renderStatement();
+}
+function closeStatement(){ const d=$('#stmtdlg'); if(d) d.hidden=true; }
+function stmtFileName(){
+  const s=S.sm.get(stmtSid)||{};
+  return 'kashf-'+(s.StudentName||'student').replace(/\s+/g,'-')+'-'+stmtYM+'.png';
+}
+async function shareStatement(){
+  if(!stmtBlob){ toast('الصورة لسه بتتجهز'); return; }
+  const file=new File([stmtBlob], stmtFileName(), {type:'image/png'});
+  try{
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      await navigator.share({files:[file], title:'كشف حساب', text:''});
+      return;
+    }
+  }catch(e){ if(e&&e.name==='AbortError') return; }
+  const a=document.createElement('a'); a.href=stmtUrl; a.download=stmtFileName();
+  document.body.appendChild(a); a.click(); setTimeout(()=>a.remove(),1200);
+  toast('المتصفح مش بيدعم المشاركة — نزّلنا الصورة، ابعتها من معرض الصور');
+}
+function saveStatement(){
+  if(!stmtUrl){ toast('الصورة لسه بتتجهز'); return; }
+  const a=document.createElement('a'); a.href=stmtUrl; a.download=stmtFileName();
+  document.body.appendChild(a); a.click(); setTimeout(()=>a.remove(),1200);
+  toast('اتنزلت الصورة');
+}
 
 /* ---------- التقرير الشهري ---------- */
 function currentYM(){ const d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1); }
@@ -1196,7 +1511,7 @@ function shiftYM(ym,delta){
 }
 function monthReport(ym){
   const out=[];
-  S.students.forEach(s=>{
+  activeStudents().forEach(s=>{
     const fu=studentFollowups(s.StudentID).filter(f=>isoOf(f.SessionDate).slice(0,7)===ym);
     if(!fu.length) return;
     const counted=fu.filter(f=>['Present','Absent','Late'].includes(f.AttendanceStatus)).length;
@@ -1330,7 +1645,7 @@ function viewReport(gid){
 function viewSearch(){
   setTab('groups'); setCrumb('بحث');
   view.innerHTML=`
-    <div class="page-head"><div><h1 class="page-title">بحث عن طالب</h1><div class="page-sub">${S.students.length} طالب في ${S.groups.length} مجموعة</div></div></div>
+    <div class="page-head"><div><h1 class="page-title">بحث عن طالب</h1><div class="page-sub">${activeStudents().length} طالب في ${S.groups.length} مجموعة</div></div></div>
     <div class="searchbar">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <input id="q" type="search" placeholder="اكتب اسم الطالب أو رقم المجموعة" autocomplete="off" autofocus>
@@ -1340,7 +1655,7 @@ function viewSearch(){
   inp.addEventListener('input',()=>{
     const q=normAr(inp.value);
     if(q.length<2){ $('#qres').innerHTML='<div class="empty">اكتب حرفين على الأقل</div>'; return; }
-    const hits=S.students.filter(s=>normAr(s.StudentName).includes(q)).slice(0,40);
+    const hits=activeStudents().filter(s=>normAr(s.StudentName).includes(q)).slice(0,40);
     $('#qres').innerHTML=hits.length? hits.map(s=>{
       const g=groupOf(s);
       return `<div class="srow"><a class="sname" href="#/p/${s.StudentID}"><b>${esc(s.StudentName)}</b><small>${esc(stageAr(s.Stage))} · ${esc(g.GroupName||'')}</small></a>
@@ -1353,7 +1668,7 @@ function viewSearch(){
 /* ---------- more / data ---------- */
 function viewMore(){
   setTab('more'); setCrumb('المزيد');
-  const counts={students:S.students.length,groups:S.groups.length,followups:S.followups.length};
+  const counts={students:activeStudents().length,groups:S.groups.length,followups:S.followups.length};
   const lastAll=S.followups.map(f=>isoOf(f.SessionDate)).filter(Boolean).sort().pop()||'';
   const withWa=S.groups.filter(g=>g.WhatsAppLink);
   view.innerHTML=`
@@ -1384,6 +1699,11 @@ function viewMore(){
     <div class="card">
       ${S.groups.map(g=>`<div class="kv"><span>${esc(g.GroupName)} <span class="mut tiny">${esc(stageAr(g.Stage))}</span></span>
         ${g.WhatsAppLink?`<a class="pill ok" href="${esc(g.WhatsAppLink)}" data-wagroup="${esc(g.WhatsAppLink)}" target="_blank" rel="noopener">فتح الجروب</a>`:'<span class="pill grey">مفيش لينك</span>'}</div>`).join('')}
+    </div>
+    <div class="section"><span class="dot"></span><h2>طلاب محذوفين</h2><span class="count">${archivedStudents().length}</span></div>
+    <div class="card">
+      <div class="tiny mut" style="margin-bottom:9px">الطلاب اللي مشيوا: سجلاتهم محفوظة ومش بيتحسبوا في أي قايمة أو تقرير.</div>
+      <a class="btn btn-ghost btn-block" href="#/archived">افتح قايمة المحذوفين</a>
     </div>
     <div class="section"><span class="dot"></span><h2>الأرشيف والسنة الجديدة</h2></div>
     <div class="card">
@@ -1425,7 +1745,7 @@ function download(name,text,type){
 async function doExport(kind){
   const stamp=toISO(new Date());
   if(kind==='students'){
-    download('infinity-students-'+stamp+'.csv', csvText(S.students,['StudentID','StudentName','StudentStatus','Stage','GroupID','ParentPhone','PaymentPlan','SubscriptionAmount','RegistrationDate','Note']),'text/csv;charset=utf-8');
+    download('infinity-students-'+stamp+'.csv', csvText(S.students,['StudentID','StudentName','StudentStatus','Stage','GroupID','ParentPhone','PaymentPlan','SubscriptionAmount','RegistrationDate','Note','ArchivedAt','NotesLog']),'text/csv;charset=utf-8');
   } else if(kind==='followups'){
     download('infinity-followups-'+stamp+'.csv', csvText(S.followups,['FollowUpID','StudentID','SessionDate','AttendanceStatus','AttendedGroupID','ExamScore','HomeworkStatus','AmountDue','PaymentStatus','Notes','SessionNumber','MaxScore']),'text/csv;charset=utf-8');
   } else if(kind==='groups'){
@@ -1512,6 +1832,18 @@ document.addEventListener('click',e=>{
   if(e.target.closest('[data-wadel]')){ deleteWaLink(); return; }
   if(e.target.closest('#wa-save')){ saveWaLink(); return; }
   const es=e.target.closest('[data-editstudent]'); if(es){ openEditStudent(es.dataset.editstudent); return; }
+  const na=e.target.closest('[data-noteadd]'); if(na){ addNote(na.dataset.noteadd); return; }
+  const nd=e.target.closest('[data-notedel]'); if(nd){ delNote(nd.dataset.sid, nd.dataset.notedel); return; }
+  const sb=e.target.closest('[data-stmt]'); if(sb){ openStatement(sb.dataset.stmt); return; }
+  const ar=e.target.closest('[data-archive]'); if(ar){ archiveStudent(ar.dataset.archive); return; }
+  const un=e.target.closest('[data-unarchive]'); if(un){ unarchiveStudent(un.dataset.unarchive); return; }
+
+  if(e.target.closest('[data-stmtclose]')){ closeStatement(); return; }
+  if(e.target.closest('#stmt-prev')){ stmtYM=shiftYM(stmtYM,-1); renderStatement(); return; }
+  if(e.target.closest('#stmt-next')){ stmtYM=shiftYM(stmtYM,1); renderStatement(); return; }
+  if(e.target.closest('#stmt-share')){ shareStatement(); return; }
+  if(e.target.closest('#stmt-save')){ saveStatement(); return; }
+
   const xf=e.target.closest('[data-xfer]'); if(xf){ openTransfer(xf.dataset.xfer); return; }
   const xp=e.target.closest('[data-xfer-pick]'); if(xp){ pickTransfer(xp.dataset.xferPick, xp.dataset.sid); return; }
   if(e.target.closest('[data-pickclose]')) closePick();
@@ -1837,7 +2169,8 @@ function normaliseTables(t){
     StudentID:r.StudentID||'', StudentName:r.StudentName||'', StudentStatus:r.StudentStatus||'',
     Stage:r.Stage||'', GroupID:r['Group ID']||r.GroupID||'', ParentPhone:r.ParentPhone||'',
     PaymentPlan:r.PaymentPlan||'', SubscriptionAmount:r.SubscriptionAmount||'',
-    RegistrationDate:r.RegistrationDate||'', Note:r.Note||''}));
+    RegistrationDate:r.RegistrationDate||'', Note:r.Note||'', NotesLog:Array.isArray(r.NotesLog)?r.NotesLog:[],
+    ArchivedAt:r.ArchivedAt||''}));
   (t.groups||[]).forEach(r=>out.groups.push({
     GroupID:r.GroupID||'', GroupName:r.GroupName||'', Stage:r.Stage||'', Day:r.Day||'',
     Time:r.Time||'', WhatsAppLink:r.WhatsAppLink||'', Price:r.Price||''}));
@@ -2008,10 +2341,12 @@ function downloadBin(name, u8, type){
 function exportXlsx(){
   const gm={}; S.groups.forEach(g=>gm[g.GroupID]=g);
   const sm={}; S.students.forEach(s=>sm[s.StudentID]=s);
-  const tStudents=[['كود الطالب','الاسم','المرحلة','المجموعة','الموبايل','الباقة','المبلغ المتفق عليه','تاريخ التسجيل','الحالة','ملاحظة']];
+  const tStudents=[['كود الطالب','الاسم','المرحلة','المجموعة','الموبايل','الباقة','المبلغ المتفق عليه','تاريخ التسجيل','الحالة','ملاحظة','محذوف في','ملاحظات بالتاريخ']];
   S.students.forEach(s=>{ const g=gm[s.GroupID]||{};
+    const log=(s.NotesLog||[]).map(n=>n.date+': '+n.text).join(' | ');
     tStudents.push([s.StudentID, s.StudentName, stageAr(s.Stage), g.GroupName||'', s.ParentPhone||'',
-      planAr(s), +s.SubscriptionAmount||'', s.RegistrationDate||'', s.StudentStatus==='Active'?'نشط':(s.StudentStatus||''), s.Note||'']);
+      planAr(s), +s.SubscriptionAmount||'', s.RegistrationDate||'', s.StudentStatus==='Active'?'نشط':(s.StudentStatus||''), s.Note||'',
+      s.ArchivedAt||'', log]);
   });
   const tFollow=[['كود السجل','الطالب','المجموعة','التاريخ','الحضور','الدرجة','من','الواجب','المبلغ','الدفع','رقم الحصة','ملاحظة']];
   S.followups.forEach(f=>{ const st=sm[f.StudentID]||{}; const g=gm[f.AttendedGroupID||st.GroupID]||{};
