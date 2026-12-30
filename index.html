@@ -223,6 +223,16 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .msgbox{background:#f8f7f2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13.5px;white-space:pre-wrap;max-height:38vh;overflow:auto;direction:rtl;unicode-bidi:plaintext;text-align:right}
 .sheet-actions{display:flex;gap:9px;margin-top:13px;position:sticky;bottom:0;background:#fff;padding-top:10px;padding-bottom:2px;z-index:2}
 .sheet-actions .btn{flex:1}
+.monthbar{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff;
+  border:1px solid var(--line);border-radius:var(--r-sm);padding:7px 10px;margin-top:4px}
+.monthbar b{font-size:13.5px}
+.mlist{padding:2px 0}
+.mline{display:block;padding:10px 12px;border-bottom:1px solid var(--line-soft)}
+.mline:last-child{border-bottom:0}
+.mline:active{background:#faf9f4}
+.mname{font-size:13px;font-weight:700;display:flex;align-items:baseline;gap:6px;justify-content:space-between}
+.mchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+
 .formbody{max-height:56vh;overflow:auto;padding-bottom:2px}
 .field{margin-bottom:10px}
 .field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
@@ -721,6 +731,7 @@ function route(){
   if(parts[0]==='p'&&parts[1]) return viewStudent(parts[1]);
   if(parts[0]==='r'&&parts[1]) return viewReport(parts[1]);
   if(parts[0]==='report') return viewReportPicker();
+  if(parts[0]==='month') return viewMonth(parts[1]||'');
   if(parts[0]==='session') return viewSessionPicker();
   if(parts[0]==='search') return viewSearch();
   if(parts[0]==='more') return viewMore();
@@ -869,11 +880,11 @@ function viewSession(gid,dateISO){
         <div><div class="flabel">الدرجة من</div><div class="inp"><input id="smax" type="number" inputmode="numeric" value="${esc(sess.max)}"></div></div>
       </div>
       <div class="rowbtns" style="margin-top:11px">
-        <button class="btn sm btn-ghost" id="allpresent">${icon('check')}الكل حاضر</button>
         <button class="btn sm btn-ghost" id="allpaid">الكل دفع</button>
         <button class="btn sm btn-ghost" id="clearatt">مسح</button>
       </div>
     </div>
+    <button class="btn btn-block" id="allpresent" style="margin:10px 0 12px">${icon('check')}الكل حاضر — علّم الغايبين بعدها</button>
     <div class="section"><span class="dot"></span><h2>الطلاب</h2><span class="count" id="markcount"></span></div>
     <div id="slist">${sess.studs.map(sessRow).join('')||'<div class="empty">لا يوجد طلاب</div>'}</div>
     <div class="savebar"><button class="btn btn-block" id="savebtn">${icon('check')}حفظ الحصة</button></div>`;
@@ -1120,6 +1131,76 @@ document.addEventListener('click',e=>{
   if(b){ const s=S.sm.get(b.dataset.sid); if(s) openWa(s,e); }
 });
 
+/* ---------- التقرير الشهري ---------- */
+function currentYM(){ const d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1); }
+function shiftYM(ym,delta){
+  const p=String(ym||'').split('-'); const y=+p[0]||new Date().getFullYear(); const m=+p[1]||1;
+  const d=new Date(y,m-1+delta,1); return d.getFullYear()+'-'+pad(d.getMonth()+1);
+}
+function monthReport(ym){
+  const out=[];
+  S.students.forEach(s=>{
+    const fu=studentFollowups(s.StudentID).filter(f=>isoOf(f.SessionDate).slice(0,7)===ym);
+    if(!fu.length) return;
+    const counted=fu.filter(f=>['Present','Absent','Late'].includes(f.AttendanceStatus)).length;
+    const attended=fu.filter(f=>f.AttendanceStatus==='Present'||f.AttendanceStatus==='Late').length;
+    const sc=fu.filter(f=>f.ExamScore!==''&&f.ExamScore!=null&&!isNaN(+f.ExamScore));
+    const avg=sc.length? sc.reduce((a,f)=>a+ +f.ExamScore,0)/sc.length : null;
+    const paid=fu.some(f=>f.PaymentStatus==='Paid');
+    const g=S.gm.get(s.GroupID)||{};
+    out.push({sid:s.StudentID, name:s.StudentName, gname:g.GroupName||'', gid:s.GroupID,
+              sessions:fu.length, counted, attended, avg, paid, monthly:s.PaymentPlan==='Monthly'});
+  });
+  out.sort((a,b)=>String(a.gname).localeCompare(String(b.gname),'ar')||String(a.name).localeCompare(String(b.name),'ar'));
+  return out;
+}
+function exportMonthCSV(ym){
+  const rows=monthReport(ym);
+  const data=rows.map(r=>({'الاسم':r.name,'المجموعة':r.gname,'الحصص':r.sessions,'حاضر':r.attended,'محسوب':r.counted,
+    'نسبة الحضور': r.counted? Math.round(r.attended*100/r.counted)+'%':'',
+    'متوسط الدرجات': r.avg!=null? r.avg.toFixed(1):'',
+    'الباقة': r.monthly?'شهري':'بالحصة','الدفع': r.paid?'دفع':'لم يدفع'}));
+  const headers=['الاسم','المجموعة','الحصص','حاضر','محسوب','نسبة الحضور','متوسط الدرجات','الباقة','الدفع'];
+  download('infinity-month-'+ym.replace('-','')+'.csv', csvText(data,headers),'text/csv;charset=utf-8');
+  toast('نزل ملف '+monthName(ym));
+}
+function viewMonth(ym){
+  setTab('report');
+  ym=/^\d{4}-\d{2}$/.test(ym||'')? ym : currentYM();
+  setCrumb('التقرير الشهري · '+monthName(ym));
+  const rows=monthReport(ym);
+  const dates=new Set();
+  S.followups.forEach(f=>{ const d=isoOf(f.SessionDate); if(d.slice(0,7)===ym) dates.add(d); });
+  const att=rows.reduce((a,r)=>a+r.attended,0), cnt=rows.reduce((a,r)=>a+r.counted,0);
+  const rate=cnt? Math.round(att*100/cnt):null;
+  const paidN=rows.filter(r=>r.paid).length;
+  const list=rows.map(r=>{
+    const rateRow=r.counted? Math.round(r.attended*100/r.counted):null;
+    const attChip=r.counted? `<span class="pill ${rateRow<70?'red':'ok'}">حضور ${r.attended}/${r.counted}</span>` : '<span class="pill grey">حضور —</span>';
+    const avgChip=r.avg!=null? `<span class="pill">متوسط ${r.avg.toFixed(1)}</span>` : '<span class="pill grey">لا يوجد امتحان</span>';
+    const payChip=r.paid? `<span class="pill ok">${r.monthly?'دفع الشهر':'دفع'}</span>` : `<span class="pill ${r.monthly?'amber':'grey'}">${r.monthly?'لم يدفع الشهر':'لم يدفع'}</span>`;
+    return `<a class="mline" href="#/p/${r.sid}">
+      <div class="mname">${esc(r.name)} <span class="mut tiny">${esc(r.gname)}</span></div>
+      <div class="mchips">${attChip}${avgChip}${payChip}</div>
+    </a>`;
+  }).join('');
+  view.innerHTML=`
+    <div class="page-head"><div><h1 class="page-title">التقرير الشهري</h1><div class="page-sub">الحضور والدرجات وحالة الدفع — سطر لكل طالب</div></div></div>
+    <div class="monthbar">
+      <button class="btn sm btn-ghost" data-ym="${shiftYM(ym,-1)}" style="transform:scaleX(-1)" aria-label="الشهر السابق">${icon('chev')}</button>
+      <b>${esc(monthName(ym))}</b>
+      <button class="btn sm btn-ghost" data-ym="${shiftYM(ym,1)}" aria-label="الشهر التالي">${icon('chev')}</button>
+    </div>
+    <div class="stats" style="margin:10px 0 12px">
+      <div class="stat"><div class="k">طلاب عندهم سجلات</div><div class="v">${rows.length}</div></div>
+      <div class="stat"><div class="k">حصص الشهر</div><div class="v">${dates.size}</div></div>
+      <div class="stat ${rate!=null&&rate<70?'bad':''}"><div class="k">متوسط الحضور</div><div class="v">${rate==null?'—':rate+'<small>%</small>'}</div></div>
+      <div class="stat"><div class="k">دفعوا</div><div class="v">${paidN}<small> / ${rows.length}</small></div></div>
+    </div>
+    <button class="btn btn-ghost btn-block" style="margin-bottom:11px" data-monthcsv="${ym}">${icon('down')}تنزيل التقرير الشهري CSV</button>
+    <div class="card mlist">${list||'<div class="empty">مفيش سجلات في الشهر ده</div>'}</div>`;
+}
+
 /* ---------- reports ---------- */
 function viewReportPicker(){
   setTab('report'); setCrumb('التقارير');
@@ -1131,7 +1212,14 @@ function viewReportPicker(){
       <div class="gmeta"><span>${icon('cal')}آخر حصة ${last?fmtDate(last):'—'}</span><span>${icon('clock')}الجاية ${nx?fmtDate(toISO(nx)):'—'}</span></div></div>
       <div class="gcount"><b>${groupStudents(g.GroupID).length}</b><small>طالب</small></div></a>`;
   }).join('');
-  view.innerHTML=`<div class="page-head"><div><h1 class="page-title">تقرير قبل الحصة</h1><div class="page-sub">غياب، متأخرات، ودرجات كل مجموعة</div></div></div><div class="list">${rows}</div>`;
+  const ym=currentYM();
+  view.innerHTML=`<div class="page-head"><div><h1 class="page-title">تقرير قبل الحصة</h1><div class="page-sub">غياب، متأخرات، ودرجات كل مجموعة</div></div></div>
+    <a class="card" href="#/month/${ym}" style="display:flex;align-items:center;gap:10px;margin-bottom:11px">
+      <div class="gmain"><div class="gname">التقرير الشهري</div>
+      <div class="gmeta"><span>${icon('cal')}الحضور والدرجات والدفع لكل طالب في سطر واحد</span></div></div>
+      ${icon('chev')}
+    </a>
+    <div class="list">${rows}</div>`;
 }
 function viewReport(gid){
   setTab('report');
@@ -1352,6 +1440,8 @@ document.addEventListener('click',e=>{
     setTimeout(()=>{ if(document.visibilityState==='visible') location.href=link; },1500);
     return;
   }
+  const ymBtn=e.target.closest('[data-ym]'); if(ymBtn){ location.hash='#/month/'+ymBtn.dataset.ym; return; }
+  const mc=e.target.closest('[data-monthcsv]'); if(mc){ exportMonthCSV(mc.dataset.monthcsv); return; }
   if(e.target.closest('[data-newgroup]')){ openNewGroup(); return; }
   const ns=e.target.closest('[data-newstudent]'); if(ns){ openNewStudent(ns.dataset.newstudent); return; }
   if(e.target.closest('[data-formclose]')){ closeForm(); return; }
