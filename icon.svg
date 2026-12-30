@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#1e4d42"/>
+<rect x="66" y="66" width="380" height="380" rx="76" fill="none" stroke="#a9843c" stroke-width="7"/>
+<text x="256" y="196" text-anchor="middle" font-family="Georgia,serif" font-size="112" fill="#a9843c">&#8734;</text>
+<text x="256" y="352" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-weight="bold" font-size="132" fill="#f4f0e4" letter-spacing="6">MA</text>
+</svg>
