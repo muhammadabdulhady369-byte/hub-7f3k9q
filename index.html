@@ -961,7 +961,7 @@ function viewStudent(sid){
       <div class="kv"><span class="lbl">الرقم في الملف</span><b dir="ltr">${esc(s.ParentPhone||'—')}</b></div>
       ${waComplete(s.ParentPhone)?'':'<div class="tiny" style="color:#8a6420;margin-top:7px">الرقم ناقص في الملف الأصلي — راجعه قبل الإرسال.</div>'}
       <button class="btn btn-block" style="margin-top:11px" data-wa-kind="report" data-sid="${sid}">${icon('wa')}رسالة واتساب لولي الأمر</button>
-      <div class="tiny mut" style="margin-top:8px">تقرير الحصة: الحضور والواجب والدرجة وحالة الدفع${st.due?' والمتأخر':''} — بتراجعها قبل الإرسال.</div>
+      <div class="tiny mut" style="margin-top:8px">تقرير الحصة: الحضور والواجب والدرجة وحالة الدفع — بتراجعها قبل الإرسال. الرسالة من غير أي مبالغ فلوس.</div>
     </div>
     <div class="section"><span class="dot"></span><h2>آخر الدرجات</h2><span class="count">${st.scores.length} امتحان</span></div>
     <div class="card">
