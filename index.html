@@ -1373,7 +1373,10 @@ function viewMore(){
       <div class="kv"><span class="mut">التخزين</span><b>على الجهاز (IndexedDB)</b></div>
       <div class="tiny mut" style="margin-top:10px">البرنامج بيشتغل من غير نت. البيانات محفوظة في المتصفح — اعمل نسخة احتياطية كل فترة، وخصوصًا قبل ما تمسح بيانات المتصفح.</div>
     </div>`;
-  $$('[data-exp]').forEach(b=>b.addEventListener('click',()=>doExport(b.dataset.exp)));
+  $$('[data-exp]').forEach(b=>b.addEventListener('click',()=>{
+    if(b.dataset.exp==='xlsx'){ exportXlsx(); return; }
+    doExport(b.dataset.exp);
+  }));
   $('#impfile').addEventListener('change',doImport);
   $('#newyear').addEventListener('click',startNewYear);
   DB.archives().then(list=>{
@@ -1474,7 +1477,6 @@ document.addEventListener('click',e=>{
   }
   const ymBtn=e.target.closest('[data-ym]'); if(ymBtn){ location.hash='#/month/'+ymBtn.dataset.ym; return; }
   const mc=e.target.closest('[data-monthcsv]'); if(mc){ exportMonthCSV(mc.dataset.monthcsv); return; }
-  const xb=e.target.closest('[data-exp="xlsx"]'); if(xb){ exportXlsx(); return; }
   if(e.target.closest('[data-newgroup]')){ openNewGroup(); return; }
   const ns=e.target.closest('[data-newstudent]'); if(ns){ openNewStudent(ns.dataset.newstudent); return; }
   if(e.target.closest('[data-formclose]')){ closeForm(); return; }
