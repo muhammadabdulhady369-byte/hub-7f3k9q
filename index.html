@@ -424,8 +424,9 @@ window.INFINITY_FILL = function(tpl, vars){
 <script>
 /* IndexedDB layer + first-run seeding */
 (function(){
-  const NAME='infinity-db', VER=2;
-  const STORES=['students','followups','groups','meta','archives'];
+  const NAME='infinity-db', VER=3;
+  const STORES=['students','followups','groups','meta','archives','tomb'];
+  const SYNCED={students:'StudentID',followups:'FollowUpID',groups:'GroupID',archives:'id'};
   let db=null;
 
   function open(){
@@ -433,7 +434,7 @@ window.INFINITY_FILL = function(tpl, vars){
       const r=indexedDB.open(NAME,VER);
       r.onupgradeneeded=e=>{
         const d=e.target.result;
-        const KP={students:'StudentID',followups:'FollowUpID',groups:'GroupID',meta:'key',archives:'id'};
+        const KP={students:'StudentID',followups:'FollowUpID',groups:'GroupID',meta:'key',archives:'id',tomb:'k'};
         STORES.forEach(s=>{ if(!d.objectStoreNames.contains(s)) d.createObjectStore(s,{keyPath:KP[s]}); });
         const st=r.transaction.objectStore('students');
         if(!st.indexNames.contains('GroupID')) st.createIndex('GroupID','GroupID');
@@ -458,16 +459,31 @@ window.INFINITY_FILL = function(tpl, vars){
     });
   }
   function all(store){ return req(store,'readonly',os=>os.getAll()); }
-  function put(store,val){ return req(store,'readwrite',os=>os.put(val)); }
+  function put(store,val){
+    if(SYNCED[store] && val && typeof val==='object') val._u=Date.now();
+    return req(store,'readwrite',os=>os.put(val));
+  }
   function bulkPut(store,arr){
     return new Promise((res,rej)=>{
       const t=db.transaction(store,'readwrite'); const os=t.objectStore(store);
-      arr.forEach(v=>os.put(v));
+      arr.forEach(v=>{ if(SYNCED[store]&&v&&typeof v==='object'&&!v._u) v._u=Date.now(); os.put(v); });
       t.oncomplete=()=>res(arr.length); t.onerror=()=>rej(t.error);
     });
   }
-  function del(store,key){ return req(store,'readwrite',os=>os.delete(key)); }
-  function clear(store){ return req(store,'readwrite',os=>os.clear()); }
+  async function del(store,key){
+    const r=await req(store,'readwrite',os=>os.delete(key));
+    if(SYNCED[store]) await req('tomb','readwrite',os=>os.put({k:store+'/'+key,ts:Date.now()}));
+    return r;
+  }
+  async function clear(store){
+    if(SYNCED[store]){
+      const rows=await all(store);
+      const t=db.transaction('tomb','readwrite'); const os=t.objectStore('tomb'); const ts=Date.now();
+      rows.forEach(r=>os.put({k:store+'/'+r[SYNCED[store]],ts}));
+      await new Promise((res,rej)=>{ t.oncomplete=()=>res(1); t.onerror=()=>rej(t.error); });
+    }
+    return req(store,'readwrite',os=>os.clear());
+  }
   function get(store,key){ return req(store,'readonly',os=>os.get(key)); }
 
   async function init(){
@@ -497,10 +513,226 @@ window.INFINITY_FILL = function(tpl, vars){
     await bulkPut('followups',data.followups||[]);
     await put('meta',{key:'seeded',value:1,at:new Date().toISOString(),source:'import'});
   }
-  window.DB={init,all,put,bulkPut,del,clear,get,dump,replaceAll,addArchive,archives,getArchive,delArchive};
+  async function snapshot(){
+    const tomb={}; (await all('tomb')).forEach(t=>{ if(!tomb[t.k]||tomb[t.k]<t.ts) tomb[t.k]=t.ts; });
+    return {v:1, updatedAt:Date.now(),
+      students:await all('students'), followups:await all('followups'),
+      groups:await all('groups'), archives:await all('archives'), tomb};
+  }
+  async function applySnapshot(snap){
+    for(const st of Object.keys(SYNCED)){
+      await req(st,'readwrite',os=>os.clear());
+      const rows=snap[st]||[];
+      if(rows.length) await bulkPut(st,rows);
+    }
+    await req('tomb','readwrite',os=>os.clear());
+    const tomb=snap.tomb||{}; const ks=Object.keys(tomb);
+    if(ks.length){
+      const t=db.transaction('tomb','readwrite'); const os=t.objectStore('tomb');
+      ks.forEach(k=>os.put({k,ts:tomb[k]}));
+      await new Promise((res,rej)=>{ t.oncomplete=()=>res(1); t.onerror=()=>rej(t.error); });
+    }
+  }
+  async function stampAll(){
+    for(const st of Object.keys(SYNCED)){
+      const rows=await all(st); const miss=rows.filter(r=>!r._u);
+      if(miss.length) await bulkPut(st,miss.map(r=>Object.assign({},r,{_u:Date.now()})));
+    }
+  }
+  window.DB={init,all,put,bulkPut,del,clear,get,dump,replaceAll,addArchive,archives,getArchive,delArchive,snapshot,applySnapshot,stampAll};
 })();
 
 </script>
+<script>
+/* مزامنة تلقائية بين الأجهزة عن طريق Google Drive (مجلد التطبيق المخفي فقط) */
+const Sync=(function(){
+  /* Client ID بيتحط هنا بعد ما المستر يعمله في Google Cloud Console */
+  const CLIENT_ID='';
+  const SCOPE='https://www.googleapis.com/auth/drive.appdata';
+  const FILE='infinity-hub-sync.json';
+  let token='', tokenExp=0, inflight=null, timer=null, listenerOn=false;
+
+  const enabled=()=>!!CLIENT_ID;
+  const now=()=>Date.now();
+
+  /* ---------- helpers ---------- */
+  function loadGis(){
+    return new Promise((res,rej)=>{
+      if(window.google&&google.accounts&&google.accounts.oauth2) return res();
+      const s=document.createElement('script');
+      s.src='https://accounts.google.com/gsi/client'; s.async=true; s.defer=true;
+      s.onload=()=>res(); s.onerror=()=>rej(new Error('تعذّر تحميل جوجل'));
+      document.head.appendChild(s);
+    });
+  }
+  async function getToken(interactive){
+    if(token && now()<tokenExp-60000) return token;
+    await loadGis();
+    return new Promise((res,rej)=>{
+      let done=false;
+      const cli=google.accounts.oauth2.initTokenClient({
+        client_id:CLIENT_ID, scope:SCOPE,
+        callback:(r)=>{
+          done=true;
+          if(r&&r.access_token){ token=r.access_token; tokenExp=now()+(+r.expires_in||3600)*1000; res(token); }
+          else rej(new Error(r&&r.error||'مرفوض'));
+        },
+        error_callback:(e)=>{ done=true; rej(new Error((e&&e.type)||'خطأ')); }
+      });
+      cli.requestAccessToken({prompt:interactive?'consent':''});
+      setTimeout(()=>{ if(!done) rej(new Error('مهلة الدخول خلصت')); }, 90000);
+    });
+  }
+  async function api(path,opts){
+    opts=opts||{};
+    const t=await getToken(false);
+    const headers=Object.assign({'Authorization':'Bearer '+t}, opts.headers||{});
+    const r=await fetch('https://www.googleapis.com'+path, Object.assign({},opts,{headers}));
+    if(r.status===401){ token=''; const t2=await getToken(true); headers.Authorization='Bearer '+t2;
+      const r2=await fetch('https://www.googleapis.com'+path, Object.assign({},opts,{headers})); 
+      if(!r2.ok) throw new Error('Drive '+r2.status); return r2; }
+    if(!r.ok) throw new Error('Drive '+r.status);
+    return r;
+  }
+  async function findFile(){
+    const r=await api("/drive/v3/files?spaces=appDataFolder&q=name='"+FILE+"'&fields=files(id,modifiedTime,size)&orderBy=modifiedTime desc");
+    const j=await r.json();
+    return (j.files&&j.files[0])||null;
+  }
+  async function download(id){
+    const r=await api('/drive/v3/files/'+id+'?alt=media');
+    return await r.json();
+  }
+  async function upload(snap,id){
+    const body=JSON.stringify(snap);
+    if(id){
+      await api('/upload/drive/v3/files/'+id+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body});
+      return id;
+    }
+    const meta={name:FILE,parents:['appDataFolder']};
+    const form=new FormData();
+    form.append('metadata',new Blob([JSON.stringify(meta)],{type:'application/json'}));
+    form.append('file',new Blob([body],{type:'application/json'}));
+    const r=await api('/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:form});
+    const j=await r.json(); return j.id;
+  }
+
+  /* ---------- merge ---------- */
+  const KEY={students:'StudentID',followups:'FollowUpID',groups:'GroupID',archives:'id'};
+  function merge(a,b){
+    a=a||{}; b=b||{};
+    const out={v:1,updatedAt:Math.max(a.updatedAt||0,b.updatedAt||0),students:[],followups:[],groups:[],archives:[],tomb:{}};
+    const tomb=Object.assign({},a.tomb||{});
+    Object.keys(b.tomb||{}).forEach(k=>{ tomb[k]=Math.max(tomb[k]||0,b.tomb[k]||0); });
+    Object.keys(KEY).forEach(st=>{
+      const key=KEY[st], m=new Map();
+      [...(a[st]||[]),...(b[st]||[])].forEach(r=>{
+        if(!r||r[key]==null) return;
+        const k=st+'/'+r[key], cur=m.get(k);
+        if(!cur || (r._u||0)>=(cur._u||0)) m.set(k,r);
+      });
+      out[st]=[...m.entries()].filter(([k,r])=>(r._u||0)>=(tomb[k]||0)).map(([,r])=>r);
+    });
+    out.tomb=tomb;
+    return out;
+  }
+  function diff(local,merged){
+    let changed=false, pulled=0;
+    Object.keys(KEY).forEach(st=>{
+      const key=KEY[st];
+      const lm=new Map((local[st]||[]).map(r=>[String(r[key]),r]));
+      const mm=new Map((merged[st]||[]).map(r=>[String(r[key]),r]));
+      if(lm.size!==mm.size) changed=true;
+      mm.forEach((r,k)=>{ const l=lm.get(k); if(!l||(l._u||0)!==(r._u||0)){ changed=true; pulled++; } });
+      lm.forEach((r,k)=>{ if(!mm.has(k)) changed=true; });
+    });
+    return {changed,pulled};
+  }
+
+  /* ---------- state ---------- */
+  async function state(){
+    const st=(await DB.get('meta','sync'))||{value:{}};
+    return st.value||{};
+  }
+  async function setState(patch){
+    const cur=await state();
+    const next=Object.assign({},cur,patch);
+    await DB.put('meta',{key:'sync',value:next,at:new Date().toISOString()});
+    return next;
+  }
+
+  /* ---------- main ---------- */
+  async function run(opts){
+    opts=opts||{};
+    if(!enabled()) throw new Error('مش مفعّلة');
+    if(inflight) return inflight;
+    inflight=(async()=>{
+      await DB.stampAll();
+      const local=await DB.snapshot();
+      const f=await findFile();
+      if(!f){
+        await upload(local,null);
+        return await setState({lastAt:new Date().toISOString(),ok:true,msg:'اترفعت أول نسخة',pulled:0});
+      }
+      const remote=await download(f.id);
+      const merged=merge(local,remote);
+      const d=diff(local,merged);
+      const backupNeeded=d.changed;
+      if(backupNeeded) await DB.put('meta',{key:'syncPrev',value:local,at:new Date().toISOString()});
+      if(d.changed){
+        await DB.applySnapshot(merged);
+        if(typeof loadAll==='function') await loadAll();
+      }
+      const remoteSame=JSON.stringify(merged.students.map(r=>[r.StudentID,r._u]))===JSON.stringify((remote.students||[]).map(r=>[r.StudentID,r._u]))
+        && JSON.stringify(merged.followups.map(r=>[r.FollowUpID,r._u]))===JSON.stringify((remote.followups||[]).map(r=>[r.FollowUpID,r._u]))
+        && JSON.stringify(merged.groups.map(r=>[r.GroupID,r._u]))===JSON.stringify((remote.groups||[]).map(r=>[r.GroupID,r._u]))
+        && JSON.stringify(merged.archives.map(r=>[r.id,r._u]))===JSON.stringify((remote.archives||[]).map(r=>[r.id,r._u]));
+      if(!remoteSame) await upload(Object.assign({},merged,{updatedAt:Date.now()}),f.id);
+      return await setState({lastAt:new Date().toISOString(),ok:true,msg:d.changed?('نزلت '+d.pulled+' تغيير'):'كله متزامن',pulled:d.pulled});
+    })();
+    try{ return await inflight; }
+    finally{ inflight=null; }
+  }
+  function schedule(ms){
+    if(!enabled()) return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>{ run().catch(()=>{}); }, ms||12000);
+  }
+  function hookAuto(){
+    if(listenerOn||!enabled()) return; listenerOn=true;
+    document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') schedule(1500); });
+    window.addEventListener('online',()=>schedule(1500));
+    if(typeof DB!=='undefined'&&DB.put&&!DB.__syncHooked){
+      const origPut=DB.put, origBulk=DB.bulkPut, origDel=DB.del;
+      DB.put=function(st,v){ const p=origPut.apply(null,arguments); if(KEY[st]) schedule(); return p; };
+      DB.bulkPut=function(st,v){ const p=origBulk.apply(null,arguments); if(KEY[st]) schedule(); return p; };
+      DB.del=function(st,k){ const p=origDel.apply(null,arguments); if(KEY[st]) schedule(); return p; };
+      DB.__syncHooked=true;
+    }
+  }
+  async function connect(){
+    await getToken(true);
+    const s=await run();
+    hookAuto();
+    return s;
+  }
+  async function disconnect(){
+    try{ if(token&&google&&google.accounts&&google.accounts.oauth2) google.accounts.oauth2.revoke(token,()=>{}); }catch(e){}
+    token=''; tokenExp=0;
+    await setState({lastAt:'',ok:false,msg:'مفصولة'});
+  }
+  async function undoLast(){
+    const prev=(await DB.get('meta','syncPrev'))||null;
+    if(!prev||!prev.value) return false;
+    await DB.applySnapshot(prev.value);
+    if(typeof loadAll==='function') await loadAll();
+    return true;
+  }
+  return {enabled,run,connect,disconnect,schedule,hookAuto,state,undoLast,merge,diff,CLIENT_ID};
+})();
+
+</script>
+<script src="sync.js"></script>
 <script>
 'use strict';
 /* The Infinity Series - مجموعة إدارة المجموعات */
@@ -1716,6 +1948,15 @@ function viewMore(){
     <div class="card" id="storagecard">
       <div class="tiny mut">بحساب…</div>
     </div>
+    <div class="section"><span class="dot"></span><h2>التثبيت على الجهاز</h2></div>
+    <div class="card">
+      ${isStandalone()
+        ? '<div class="tiny mut">متثبت على الجهاز — بتفتح من الأيقونة زي أي برنامج.</div>'
+        : `<div class="tiny mut" style="margin-bottom:9px">على اللاب توب (ويندوز): من Chrome أو Edge اضغط أيقونة التثبيت في شريط العنوان، أو قايمة المتصفح → «تثبيت Infinity Hub». على الآيفون: مشاركة → «إضافة إلى الشاشة الرئيسية».</div>
+           <button class="btn btn-block" id="installbtn" ${installEvt?'':'hidden'}>ثبّت البرنامج على الجهاز</button>`}
+    </div>
+    ${Sync.enabled()?`<div class="section"><span class="dot"></span><h2>المزامنة بين الأجهزة</h2></div>
+    <div class="card" id="synccard"><div class="tiny mut">بحساب…</div></div>`:''}
     <div class="section"><span class="dot"></span><h2>عن البرنامج</h2></div>
     <div class="card">
       <div class="kv"><span class="mut">الاسم</span><b>Infinity Hub · The Infinity Series</b></div>
@@ -1738,6 +1979,8 @@ function viewMore(){
     $$('[data-arc-dl]').forEach(b=>b.addEventListener('click',()=>exportArchive(b.dataset.arcDl)));
     $$('[data-arc-rm]').forEach(b=>b.addEventListener('click',()=>removeArchive(b.dataset.arcRm)));
   });
+  const ib=$('#installbtn'); if(ib) ib.addEventListener('click',doInstall);
+  renderSyncCard();
   storageInfo().then(i=>{
     const card=$('#storagecard'); if(!card) return;
     const live=new TextEncoder().encode(JSON.stringify({students:S.students,followups:S.followups,groups:S.groups})).length;
@@ -1754,6 +1997,58 @@ function viewMore(){
 function csvText(rows,headers){
   const q=v=>{ v=(v==null?'':''+v); return /[",\n]/.test(v)? '"'+v.replace(/"/g,'""')+'"' : v; };
   return '\uFEFF'+[headers.join(',')].concat(rows.map(r=>headers.map(h=>q(r[h])).join(','))).join('\r\n');
+}
+let installEvt=null;
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); installEvt=e; const b=document.getElementById('installbtn'); if(b){ b.hidden=false; } });
+window.addEventListener('appinstalled',()=>{ installEvt=null; toast('اتثبت — الأيقونة بقت على الجهاز'); });
+function isStandalone(){ return (window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true; }
+async function doInstall(){
+  if(!installEvt){ toast('افتح قايمة المتصفح واختار «تثبيت»'); return; }
+  installEvt.prompt();
+  try{ const r=await installEvt.userChoice; if(r&&r.outcome==='accepted') toast('بنثبت…'); }catch(e){}
+  installEvt=null;
+}
+function fmtWhen(iso){
+  if(!iso) return '—';
+  const d=new Date(iso); if(isNaN(d)) return '—';
+  const p=n=>String(n).padStart(2,'0');
+  return d.getDate()+' '+MONTHS_AR[d.getMonth()]+' '+d.getFullYear()+' · '+p(d.getHours())+':'+p(d.getMinutes());
+}
+function renderSyncCard(){
+  const el=$('#synccard'); if(!el) return;
+  if(!Sync.enabled()){
+    el.innerHTML='<div class="tiny mut">المزامنة بين الموبايل واللابتوب هتتفعّل أول ما تحط Client ID بتاع جوجل.</div>';
+    return;
+  }
+  Sync.state().then(st=>{
+    const on=!!(st&&st.lastAt);
+    el.innerHTML=on
+      ? `<div class="kv"><span class="mut">آخر مزامنة</span><b>${esc(fmtWhen(st.lastAt))}</b></div>
+         <div class="tiny mut" style="margin-top:6px">${esc(st.msg||'')}</div>
+         <button class="btn btn-block" style="margin-top:9px" id="syncnow">زامن دلوقتي</button>
+         <button class="btn btn-ghost btn-block" style="margin-top:8px" id="syncundo">رجّع الحالة اللي قبل آخر مزامنة</button>
+         <button class="btn btn-ghost btn-block" style="margin-top:8px;color:var(--brick);border-color:#e7cfcb" id="syncoff">افصل الحساب</button>`
+      : `<div class="tiny mut" style="margin-bottom:9px">سجّل دخول مرة واحدة بحساب جوجل، والبرنامج هيحفظ شغلك لوحده على الموبايل واللابتوب.</div>
+         <button class="btn btn-block" id="syncon">سجّل دخول بجوجل</button>
+         <div class="tiny mut" style="margin-top:8px">الإذن محدود: ملف واحد جوه مجلد البرنامج المخفي — مش بيشوف أي ملف تاني في الدرايف.</div>`;
+    const on1=$('#syncon'); if(on1) on1.addEventListener('click',async()=>{
+      on1.disabled=true; on1.textContent='بيسجل…';
+      try{ await Sync.connect(); toast('اتصلت — المزامنة شغالة'); route(); }
+      catch(e){ on1.disabled=false; on1.textContent='سجّل دخول بجوجل'; toast('مقدرتش أسجل: '+(e&&e.message||'')); }
+    });
+    const now1=$('#syncnow'); if(now1) now1.addEventListener('click',async()=>{
+      now1.disabled=true; now1.textContent='بيزامن…';
+      try{ const r=await Sync.run(); toast(r&&r.msg||'تم'); route(); }
+      catch(e){ now1.disabled=false; now1.textContent='زامن دلوقتي'; toast('فشلت: '+(e&&e.message||'')); }
+    });
+    const un1=$('#syncundo'); if(un1) un1.addEventListener('click',async()=>{
+      confirmSheet({title:'رجوع',hint:'هيرجع بيانات الجهاز زي ما كانت قبل آخر مزامنة.',message:'متأكد؟',confirmLabel:'رجّع',
+        onConfirm:async()=>{ const ok=await Sync.undoLast(); toast(ok?'رجع':'مفيش نسخة'); route(); }});
+    });
+    const off1=$('#syncoff'); if(off1) off1.addEventListener('click',async()=>{
+      await Sync.disconnect(); toast('فصلت الحساب'); route();
+    });
+  });
 }
 function fmtBytes(n){
   if(!n&&n!==0) return '—';
@@ -1851,6 +2146,7 @@ async function boot(){
     route();
     window.__ready=true;
     setTimeout(()=>{ checkStorageWarn().catch(()=>{}); },2500);
+    if(Sync.enabled()){ Sync.hookAuto(); setTimeout(()=>{ Sync.run().catch(()=>{}); },3000); }
   }catch(err){
     view.innerHTML='<div class="empty">تعذّر فتح قاعدة البيانات على المتصفح ده.<br><span class="tiny">'+esc(err&&err.message||err)+'</span></div>';
   }
