@@ -550,7 +550,7 @@ const Sync=(function(){
   const CLIENT_ID='774431902304-upnc2078el3feb1qtblin67ve8oh4624.apps.googleusercontent.com';
   const SCOPE='https://www.googleapis.com/auth/drive.file';
   const FILE='infinity-hub-sync.json';
-  let token='', tokenExp=0, inflight=null, timer=null, listenerOn=false;
+  let token='', tokenExp=0, inflight=null, timer=null, listenerOn=false, lastRunAt=0;
 
   const enabled=()=>!!CLIENT_ID;
   const now=()=>Date.now();
@@ -676,7 +676,9 @@ const Sync=(function(){
   async function run(opts){
     opts=opts||{};
     if(!enabled()) throw new Error('مش مفعّلة');
+    if(!opts.force && lastRunAt && (now()-lastRunAt)<45000) return await state();
     if(inflight) return inflight;
+    lastRunAt=now();
     inflight=(async()=>{
       await DB.stampAll();
       const local=await DB.snapshot();
@@ -706,12 +708,13 @@ const Sync=(function(){
   }
   function schedule(ms){
     if(!enabled()) return;
+    if(typeof navigator!=='undefined' && navigator.onLine===false) return;
     clearTimeout(timer);
-    timer=setTimeout(()=>{ run().catch(()=>{}); }, ms||12000);
+    timer=setTimeout(()=>{ run().catch(()=>{}); }, ms||20000);
   }
   function hookAuto(){
     if(listenerOn||!enabled()) return; listenerOn=true;
-    document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') schedule(1500); });
+    document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') schedule(2500); });
     window.addEventListener('online',()=>schedule(1500));
     if(typeof DB!=='undefined'&&DB.put&&!DB.__syncHooked){
       const origPut=DB.put, origBulk=DB.bulkPut, origDel=DB.del;
@@ -2049,7 +2052,7 @@ function renderSyncCard(){
     });
     const now1=$('#syncnow'); if(now1) now1.addEventListener('click',async()=>{
       now1.disabled=true; now1.textContent='بيزامن…';
-      try{ const r=await Sync.run(); toast(r&&r.msg||'تم'); route(); }
+      try{ const r=await Sync.run({force:true}); toast(r&&r.msg||'تم'); route(); }
       catch(e){ now1.disabled=false; now1.textContent='زامن دلوقتي'; toast('فشلت: '+(e&&e.message||'')); }
     });
     const un1=$('#syncundo'); if(un1) un1.addEventListener('click',async()=>{
