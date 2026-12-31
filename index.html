@@ -547,8 +547,8 @@ window.INFINITY_FILL = function(tpl, vars){
 /* مزامنة تلقائية بين الأجهزة عن طريق Google Drive (مجلد التطبيق المخفي فقط) */
 const Sync=(function(){
   /* Client ID بيتحط هنا بعد ما المستر يعمله في Google Cloud Console */
-  const CLIENT_ID='';
-  const SCOPE='https://www.googleapis.com/auth/drive.appdata';
+  const CLIENT_ID='774431902304-upnc2078el3feb1qtblin67ve8oh4624.apps.googleusercontent.com';
+  const SCOPE='https://www.googleapis.com/auth/drive.file';
   const FILE='infinity-hub-sync.json';
   let token='', tokenExp=0, inflight=null, timer=null, listenerOn=false;
 
@@ -595,9 +595,20 @@ const Sync=(function(){
     return r;
   }
   async function findFile(){
-    const r=await api("/drive/v3/files?spaces=appDataFolder&q=name='"+FILE+"'&fields=files(id,modifiedTime,size)&orderBy=modifiedTime desc");
+    const st=await state();
+    if(st.fileId){
+      const t=await getToken(false);
+      const r=await fetch('https://www.googleapis.com/drive/v3/files/'+st.fileId+'?fields=id,modifiedTime',
+        {headers:{Authorization:'Bearer '+t}});
+      if(r.ok){ const j=await r.json(); return {id:j.id,modifiedTime:j.modifiedTime}; }
+      if(r.status===404||r.status===403){ await setState({fileId:''}); }
+      else throw new Error('Drive '+r.status);
+    }
+    const r=await api("/drive/v3/files?q=name='"+FILE+"' and trashed=false&fields=files(id,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=10");
     const j=await r.json();
-    return (j.files&&j.files[0])||null;
+    const f=(j.files&&j.files[0])||null;
+    if(f) await setState({fileId:f.id});
+    return f;
   }
   async function download(id){
     const r=await api('/drive/v3/files/'+id+'?alt=media');
@@ -609,12 +620,12 @@ const Sync=(function(){
       await api('/upload/drive/v3/files/'+id+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body});
       return id;
     }
-    const meta={name:FILE,parents:['appDataFolder']};
+    const meta={name:FILE};
     const form=new FormData();
     form.append('metadata',new Blob([JSON.stringify(meta)],{type:'application/json'}));
     form.append('file',new Blob([body],{type:'application/json'}));
     const r=await api('/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:form});
-    const j=await r.json(); return j.id;
+    const j=await r.json(); await setState({fileId:j.id}); return j.id;
   }
 
   /* ---------- merge ---------- */
@@ -671,8 +682,8 @@ const Sync=(function(){
       const local=await DB.snapshot();
       const f=await findFile();
       if(!f){
-        await upload(local,null);
-        return await setState({lastAt:new Date().toISOString(),ok:true,msg:'اترفعت أول نسخة',pulled:0});
+        const id=await upload(local,null);
+        return await setState({lastAt:new Date().toISOString(),ok:true,msg:'اترفعت أول نسخة',pulled:0,fileId:id});
       }
       const remote=await download(f.id);
       const merged=merge(local,remote);
