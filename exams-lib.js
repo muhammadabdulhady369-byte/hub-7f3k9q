@@ -12,10 +12,11 @@ var EXAM_GRADE_ORDER={primary6:1,prep1:2,prep2:3,prep3:4,sec1:5};
 
 var EXAM={
   term:((window.EXAMS_DATA||{}).term)||1,
-  all:function(){ return (((window.EXAMS_DATA||{}).files)||[]).concat((window.EXAM_UP||[]).filter(function(x){return x.kind!=='handout';})).filter(function(e){ return !e.__hidden; }); },
+  all:function(){ return (((window.EXAMS_DATA||{}).files)||[]).concat((window.EXAM_UP||[]).filter(function(x){return x.kind!=='handout'&&x.kind!=='review';})).filter(function(e){ return !e.__hidden; }); },
   docs:function(){ return (window.EXAM_UP||[]).filter(function(x){return x.kind==='handout';}).filter(function(e){ return !e.__hidden; }); },
+  reviews:function(){ return (window.EXAM_UP||[]).filter(function(x){return x.kind==='review';}).filter(function(e){ return !e.__hidden; }); },
   of:function(term){ var t=term||EXAM.term; return EXAM.all().filter(function(e){ return e.term===t; }); },
-  get:function(id){ return EXAM.all().concat(EXAM.docs()).filter(function(e){ return e.id===id; })[0]||null; },
+  get:function(id){ return EXAM.all().concat(EXAM.docs()).concat(EXAM.reviews()).filter(function(e){ return e.id===id; })[0]||null; },
   terms:function(){ var m={}; EXAM.all().forEach(function(e){ m[e.term]=(m[e.term]||0)+1; }); return m; },
   ar:function(s){ return String(s==null?'':s).replace(/[0-9]/g,function(d){ return '٠١٢٣٤٥٦٧٨٩'[+d]; }); },
   originAr:function(o){ return o==='generated'?'مولّد من التطبيق':(o==='uploaded'?'مرفوع من الجهاز':'امتحان قديم'); }
@@ -30,7 +31,7 @@ function examSearch(q){
   var s=String(q||'').replace(/[٠-٩]/g,function(d){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
   s=normAr(s);
   if(!s) return [];
-  return EXAM.of().filter(function(e){ return normAr(examHay(e)).indexOf(s)>=0; });
+  return EXAM.of().concat(EXAM.docs()).concat(EXAM.reviews()).filter(function(e){ return normAr(examHay(e)).indexOf(s)>=0; });
 }
 
 function examLessonsCompact(list){
@@ -192,7 +193,7 @@ function viewExamDetail(id){
     +'<div class="kv"><span class="lbl">المرحلة</span><b>'+esc(EXAM_STAGE_AR[e.stage]||e.stage)+'</b></div>'
     +'<div class="kv"><span class="lbl">الصف</span><b>'+esc(EXAM_GRADE_AR[e.grade]||e.grade)+'</b></div>'
     +'<div class="kv"><span class="lbl">الترم</span><b>'+(e.term===1?'الترم الأول':'الترم الثاني')+'</b></div>'
-    +(e.kind==='handout'?'':'<div class="kv"><span class="lbl">الوحدة</span><b>'+esc(e.unitLabel)+'</b></div>'
+    +((e.kind==='handout'||e.kind==='review')?'':'<div class="kv"><span class="lbl">الوحدة</span><b>'+esc(e.unitLabel)+'</b></div>'
       +'<div class="kv"><span class="lbl">الدروس</span><b>'+esc(e.lessonsLabel||'—')+'</b></div>'
       +(e.topic?'<div class="kv"><span class="lbl">موضوع الدرس</span><b>'+esc(e.topic)+'</b></div>':''))
     +'<div class="kv"><span class="lbl">المصدر</span><b>'+esc(EXAM.originAr(e.origin))+'</b></div>';
@@ -249,10 +250,41 @@ function viewExamHandouts(){
   var add=document.getElementById('exadd2'); if(add) add.addEventListener('click',function(){ EXAMUP.addSheet('handout'); });
 }
 
+
+function viewExamReviews(type){
+  setTab('exams'); setCrumb('مراجعات');
+  type=type||'months';
+  var TYPES=[['months','شهور'],['night','ليلة امتحان'],['general','عام']];
+  var all=EXAM.reviews();
+  var list=all.filter(function(d){ return (d.revType||'months')===type; });
+  var sub='<div class="exseg" style="margin-bottom:12px">'+TYPES.map(function(p){
+      var n=all.filter(function(d){ return (d.revType||'months')===p[0]; }).length;
+      return '<button data-rev="'+p[0]+'" aria-pressed="'+(type===p[0])+'">'+p[1]+'</button>';
+    }).join('')+'</div>';
+  var body=list.length
+    ? '<div class="card">'+list.map(function(d){
+        return '<a class="exrow" href="#/exams/e/'+esc(d.id)+'">'
+          +'<div class="t"><b>'+esc(examTitle(d))+'</b>'
+          +'<small>'+esc(d.file&&/\.docx?$/i.test(d.file)?'Word':'PDF')+(d.bytes?' · '+Math.round(d.bytes/1024)+' كيلو':'')+(d.term?' · '+(d.term===1?'الترم الأول':'الترم الثاني'):'')+'</small></div>'
+          +'<svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a>';
+      }).join('')+'</div>'
+    : '<div class="card"><div class="empty">مفيش مراجعات هنا لسه — ارفع واحدة من الزرار فوق.</div></div>';
+  view.innerHTML=''
+    +'<div class="page-head"><div><h1 class="page-title">مراجعات</h1>'
+    +'<div class="page-sub">'+EXAM.ar(all.length)+' مراجعة · شهور / ليلة امتحان / عام</div></div></div>'
+    +examSeg('reviews')+sub
+    +'<button class="btn btn-block" id="exadd3" style="margin-bottom:10px">+ إضافة مراجعة من جهازك</button>'
+    +body;
+  examSegWire();
+  $$('[data-rev]').forEach(function(b){ b.addEventListener('click',function(){ location.hash='#/exams/reviews/'+b.dataset.rev; }); });
+  var add=document.getElementById('exadd3'); if(add) add.addEventListener('click',function(){ EXAMUP.addSheet('review'); });
+}
+
 function viewExams(parts){
   parts=parts||[];
   if(parts[0]==='packs') return viewExamPacks();
   if(parts[0]==='handouts') return viewExamHandouts();
+  if(parts[0]==='reviews') return viewExamReviews(parts[1]||'months');
   if(parts[0]==='pack'&&parts[1]) return viewExamPack(parts[1]);
   if(parts[0]==='e'&&parts[1]) return viewExamDetail(parts[1]);
   if(parts[0]==='s'&&parts[1]) return viewExamStage(parts[1]);
@@ -287,10 +319,11 @@ var EXAMPK=(function(){
 })();
 
 function examSeg(cur){
-  var n=EXAM.of().length, d=EXAM.docs().length, pn=(EXAMPK._n||'');
+  var n=EXAM.of().length, d=EXAM.docs().length, rv=EXAM.reviews().length, pn=(EXAMPK._n||'');
   return '<div class="exseg" style="margin-bottom:12px">'
     +'<button data-seg="exams" aria-pressed="'+(cur==='exams')+'">الامتحانات · '+EXAM.ar(n)+'</button>'
     +'<button data-seg="handouts" aria-pressed="'+(cur==='handouts')+'">الملازم'+(d?' · '+EXAM.ar(d):'')+'</button>'
+    +'<button data-seg="reviews" aria-pressed="'+(cur==='reviews')+'">مراجعات'+(rv?' · '+EXAM.ar(rv):'')+'</button>'
     +'<button data-seg="packs" aria-pressed="'+(cur==='packs')+'">بنوك الأسئلة'+(pn?' · '+EXAM.ar(pn):'')+'</button>'
     +'</div>';
 }
@@ -298,7 +331,7 @@ function examSegWire(){
   $$('[data-seg]').forEach(function(b){
     b.addEventListener('click',function(){
       var to=b.dataset.seg;
-      location.hash = (to==='packs'?'#/exams/packs':(to==='handouts'?'#/exams/handouts':'#/exams'));
+      location.hash = (to==='packs'?'#/exams/packs':(to==='handouts'?'#/exams/handouts':(to==='reviews'?'#/exams/reviews':'#/exams')));
     });
   });
 }

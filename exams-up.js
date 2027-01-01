@@ -118,14 +118,17 @@ var EXAMUP=(function(){
   function close(){ var w=document.getElementById('examup-wrap'); if(w) w.remove(); }
 
   function addSheet(kind){
-    kind=(kind==='handout')?'handout':'exam';
+    kind=(kind==='review')?'review':((kind==='handout')?'handout':'exam');
     var grades=Object.keys(GRADE_AR);
     var html=''
       +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">'
-      +'<b style="font-size:15px">'+(kind==='handout'?'إضافة ملزمة للمكتبة':'إضافة امتحان للمكتبة')+'</b>'
+      +'<b style="font-size:15px">'+(kind==='review'?'إضافة مراجعة للمكتبة':(kind==='handout'?'إضافة ملزمة للمكتبة':'إضافة امتحان للمكتبة'))+'</b>'
       +'<button class="btn sm btn-ghost" id="exup-x">إغلاق</button></div>'
       +'<label class="tiny mut">الملف (PDF أو Word)</label>'
       +'<input id="exup-file" type="file" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:block;width:100%;margin:6px 0 12px;font-size:13px">'
+      +(kind==='review'?'<label class="tiny mut">نوع المراجعة</label>'
+        +'<select id="exup-rev" style="width:100%;margin:6px 0 12px;padding:10px;border:1px solid var(--line,#e6e1d6);border-radius:10px;font:inherit">'
+        +'<option value="months">مراجعة شهور</option><option value="night">ليلة الامتحان</option><option value="general">مراجعة عامة</option></select>':'')
       +'<label class="tiny mut">العنوان</label>'
       +'<input id="exup-title" class="input" type="text" style="width:100%;margin:6px 0 12px;padding:10px;border:1px solid var(--line,#e6e1d6);border-radius:10px;font:inherit" placeholder="اسم الامتحان">'
       +'<div style="display:flex;gap:8px;margin-bottom:12px">'
@@ -135,7 +138,7 @@ var EXAMUP=(function(){
       +'<div style="flex:1"><label class="tiny mut">الترم</label>'
       +'<select id="exup-term" style="width:100%;margin-top:6px;padding:10px;border:1px solid var(--line,#e6e1d6);border-radius:10px;font:inherit">'
       +'<option value="1">الأول</option><option value="2">الثاني</option></select></div></div>'
-      +'<div id="exup-examfields" style="display:'+(kind==='handout'?'none':'flex')+';gap:8px;margin-bottom:12px">'
+      +'<div id="exup-examfields" style="display:'+((kind==='exam')?'flex':'none')+';gap:8px;margin-bottom:12px">'
       +'<div style="flex:1"><label class="tiny mut">الوحدة (رقم)</label>'
       +'<input id="exup-unit" type="number" min="1" max="12" value="1" style="width:100%;margin-top:6px;padding:10px;border:1px solid var(--line,#e6e1d6);border-radius:10px;font:inherit"></div>'
       +'<div style="flex:1"><label class="tiny mut">الدروس</label>'
@@ -167,19 +170,20 @@ var EXAMUP=(function(){
         say('بيرفع الملف على درايف…');
         var folderId=await ensureFolder();
         var up=await uploadPdf(f,folderId);
-        var unitNo=(kind==='handout')?0:Math.max(1,num($id('exup-unit').value)||1);
-        var lessons=(kind==='handout')?'':$id('exup-lessons').value.trim();
+        var unitNo=(kind==='exam')?Math.max(1,num($id('exup-unit').value)||1):0;
+        var lessons=(kind==='exam')?$id('exup-lessons').value.trim():'';
         var grade=$id('exup-grade').value, term=+$id('exup-term').value;
         var rec={
           id:'up-'+up.id,
           stage:GRADE_STAGE[grade]||'prep',
           grade:grade, term:term,
           kind:kind,
-          unitKey:(kind==='handout'?'doc':'unit'+unitNo), unitNo:unitNo,
-          unitLabel:(kind==='handout'?'':('الوحدة '+ar(unitNo))),
+          unitKey:(kind==='exam'?'unit'+unitNo:'doc'), unitNo:unitNo,
+          revType:(kind==='review'?($id('exup-rev')?$id('exup-rev').value:'months'):''),
+          unitLabel:(kind==='exam'?('الوحدة '+ar(unitNo)):''),
           lessons:lessons?String(lessons).split(/[^\d٠-٩]+/).filter(Boolean):[],
           lessonsLabel:lessons?('دروس '+ar(lessons)):'',
-          topic:'', title_ar:$id('exup-title').value.trim()||suggestTitle(f.name), kindLabel:(kind==='handout'?'ملزمة':'امتحان'),
+          topic:'', title_ar:$id('exup-title').value.trim()||suggestTitle(f.name), kindLabel:(kind==='handout'?'ملزمة':(kind==='review'?'مراجعة':'امتحان')),
           title:'', file:up.webViewLink||('https://drive.google.com/file/d/'+up.id+'/view'),
           driveId:up.id, origin:'uploaded', addedAt:new Date().toISOString(), bytes:f.size
         };
