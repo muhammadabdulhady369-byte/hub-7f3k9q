@@ -282,6 +282,24 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   .stats{grid-template-columns:repeat(4,1fr)}
   .srowline{grid-template-columns:110px 1fr 120px}
 }
+
+/* ---- مكتبة الامتحانات ---- */
+.exseg{display:flex;background:#f3f1e9;border:1px solid var(--line-soft);border-radius:9px;padding:3px;gap:3px;margin-bottom:12px}
+.exseg button{flex:1;border:0;background:transparent;border-radius:6px;padding:8px 4px;font-size:12px;font-weight:700;color:#787d71}
+.exseg button[aria-pressed="true"]{background:var(--pine);color:#fff}
+.exseg button[disabled]{opacity:.45}
+.exnav{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:-4px 0 10px}
+.exnav a{color:var(--pine);font-weight:700}
+.exrow{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line-soft)}
+.exrow:last-child{border-bottom:0}
+.exrow .t{flex:1;min-width:0}
+.exrow .t b{display:block;font-size:13.5px;font-weight:700;line-height:1.55;overflow-wrap:anywhere}
+.exrow .t small{display:block;color:var(--muted);font-size:11px;margin-top:2px;line-height:1.55;overflow-wrap:anywhere}
+.exrow .t .extopic{color:var(--pine);font-weight:600}
+.exbadges{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.exwarn{background:var(--amber-soft);border:1px solid #eaddc2;color:#7a5b18;border-radius:9px;padding:8px 10px;font-size:11.5px;line-height:1.65;margin-bottom:10px}
+.pdfbox{display:none;width:100%;height:72vh;border:1px solid var(--line);border-radius:12px;background:#fff;margin-top:12px}
+@media (min-width:760px){.pdfbox{display:block}}
 @media print{.appbar,.tabbar,.toast,.savebar{display:none}}
 
 </style>
@@ -306,6 +324,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   <a href="#/groups" data-tab="groups"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>المجموعات</span></a>
   <a href="#/session" data-tab="session"><svg viewBox="0 0 24 24"><path d="M9 11l2 2 4-4"/><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4"/></svg><span>تسجيل حصة</span></a>
   <a href="#/report" data-tab="report"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>تقرير</span></a>
+  <a href="#/exams" data-tab="exams"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>المكتبة</span></a>
   <a href="#/more" data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>المزيد</span></a>
 </nav>
 
@@ -550,10 +569,33 @@ const Sync=(function(){
   const CLIENT_ID='774431902304-upnc2078el3feb1qtblin67ve8oh4624.apps.googleusercontent.com';
   const SCOPE='https://www.googleapis.com/auth/drive.file';
   const FILE='infinity-hub-sync.json';
-  let token='', tokenExp=0, inflight=null, timer=null, listenerOn=false, lastRunAt=0;
+  /* مكان حفظ الصلاحية في المتصفح — التوكن ووقت انتهائه وبس. مفيش أي بيانات طلبة هنا. */
+  const AUTH_KEY='infinity.googleAuth';
+  const OUT_KEY='infinity.googleOut'; /* '1' = المستر عمل تسجيل خروج، فمنسألوش لوحده تاني */
+
+  let token='', tokenExp=0, email='', inflight=null, timer=null, listenerOn=false, lastRunAt=0;
+  let authState='unknown';  /* ok | expired | failed | off */
+  let pending=null;         /* طلب صلاحية شغال دلوقتي */
+  let runMode='silent';     /* silent = من غير أي نافذة، user = بضغطة المستر */
 
   const enabled=()=>!!CLIENT_ID;
   const now=()=>Date.now();
+  const signedOut=()=>{ try{ return localStorage.getItem(OUT_KEY)==='1'; }catch(e){ return false; } };
+
+  /* ---------- حفظ الصلاحية في المتصفح ---------- */
+  function loadAuth(){
+    try{
+      const a=JSON.parse(localStorage.getItem(AUTH_KEY)||'null');
+      if(a){ if(a.token&&a.exp){ token=a.token; tokenExp=+a.exp||0; } email=a.email||''; }
+    }catch(e){ token=''; tokenExp=0; email=''; }
+  }
+  function saveAuth(){
+    try{ localStorage.setItem(AUTH_KEY, JSON.stringify({token:token,exp:tokenExp,email:email||''})); }catch(e){}
+  }
+  function clearToken(){ token=''; tokenExp=0; saveAuth(); }      /* بيسيب الإيميل عشان يختار نفس الحساب من غير سؤال */
+  function clearAuth(){ token=''; tokenExp=0; email=''; try{ localStorage.removeItem(AUTH_KEY); }catch(e){} }
+  function tokenValid(){ return !!token && now()<tokenExp-120000; }
+  loadAuth();
 
   /* ---------- helpers ---------- */
   function loadGis(){
@@ -565,41 +607,96 @@ const Sync=(function(){
       document.head.appendChild(s);
     });
   }
-  async function getToken(interactive){
-    if(token && now()<tokenExp-60000) return token;
-    await loadGis();
+  /* mode='silent' : من غير أي شاشة خالص. mode='user' : بضغطة المستر (ونفس الحساب لو معروف). */
+  function requestToken(mode){
     return new Promise((res,rej)=>{
-      let done=false;
-      const cli=google.accounts.oauth2.initTokenClient({
+      let settled=false, t=null;
+      const finish=(fn,v)=>{ if(settled) return; settled=true; if(t) clearTimeout(t); fn(v); };
+      const cfg={
         client_id:CLIENT_ID, scope:SCOPE,
         callback:(r)=>{
-          done=true;
-          if(r&&r.access_token){ token=r.access_token; tokenExp=now()+(+r.expires_in||3600)*1000; res(token); }
-          else rej(new Error(r&&r.error||'مرفوض'));
+          if(r&&r.access_token){
+            token=r.access_token; tokenExp=now()+(+r.expires_in||3600)*1000; saveAuth();
+            finish(res,token);
+          }else{
+            finish(rej,new Error((r&&(r.error||r.error_description))||'مرفوض'));
+          }
         },
-        error_callback:(e)=>{ done=true; rej(new Error((e&&e.type)||'خطأ')); }
-      });
-      cli.requestAccessToken({prompt:interactive?'consent':''});
-      setTimeout(()=>{ if(!done) rej(new Error('مهلة الدخول خلصت')); }, 90000);
+        error_callback:(e)=>{ finish(rej,new Error((e&&e.type)||'popup')); }
+      };
+      if(email) cfg.login_hint=email;
+      let cli;
+      try{ cli=google.accounts.oauth2.initTokenClient(cfg); }
+      catch(e){ return finish(rej,e); }
+      t=setTimeout(()=>finish(rej,new Error('مهلة الدخول خلصت')), mode==='user'?120000:20000);
+      const req=(mode==='user') ? (email?{prompt:''}:{prompt:'select_account'}) : {prompt:'none'};
+      if(email && !req.login_hint) req.login_hint=email;
+      try{ cli.requestAccessToken(req); }catch(e){ finish(rej,e); }
     });
   }
-  async function api(path,opts){
+  /* بيعرف إيميل الحساب مرة واحدة عشان المرة الجاية يدخل عليه من غير ما يسأل */
+  async function noteEmail(t){
+    if(email) return;
+    try{
+      const r=await fetch('https://oauth2.googleapis.com/tokeninfo?access_token='+encodeURIComponent(t));
+      if(r.ok){ const j=await r.json(); if(j&&j.email){ email=j.email; saveAuth(); return; } }
+    }catch(e){}
+    try{
+      const r=await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',
+        {headers:{Authorization:'Bearer '+t}});
+      if(r.ok){ const j=await r.json(); const em=j&&j.user&&j.user.emailAddress; if(em){ email=em; saveAuth(); } }
+    }catch(e){}
+  }
+  /* ---------- الصلاحية ---------- */
+  async function getToken(mode){
+    mode=mode||'silent';
+    if(tokenValid()){ authState='ok'; return token; }
+    if(mode!=='user' && signedOut()){ authState='off'; throw new Error('مسجل خروج'); }
+    if(!enabled()) throw new Error('مش مفعّلة');
+    if(pending){
+      try{ return await pending; }
+      catch(e){ if(mode!=='user') throw e; }
+    }
+    const p=(async()=>{
+      await loadGis();
+      if(mode!=='user'){
+        /* تجديد صامت: من غير أي نافذة ومن غير اختيار حساب */
+        try{ const t=await requestToken('silent'); authState='ok'; await noteEmail(t); return t; }
+        catch(e){ authState='expired'; throw new Error('محتاج تسجيل دخول'); }
+      }
+      const t=await requestToken('user');
+      authState='ok'; await noteEmail(t); return t;
+    })();
+    pending=p;
+    try{ return await p; }
+    catch(e){ if(mode==='user') authState='failed'; throw e; }
+    finally{ if(pending===p) pending=null; }
+  }
+  /* طلب لجوجل — لو التوكن اتلغى في النص بيجدد صامت مرة واحدة بس */
+  async function dapi(path,opts){
     opts=opts||{};
-    const t=await getToken(false);
-    const headers=Object.assign({'Authorization':'Bearer '+t}, opts.headers||{});
-    const r=await fetch('https://www.googleapis.com'+path, Object.assign({},opts,{headers}));
-    if(r.status===401){ token=''; const t2=await getToken(true); headers.Authorization='Bearer '+t2;
-      const r2=await fetch('https://www.googleapis.com'+path, Object.assign({},opts,{headers})); 
-      if(!r2.ok) throw new Error('Drive '+r2.status); return r2; }
+    const mode=opts.mode||runMode, base=opts.headers||{};
+    const send=(t)=>{ const o=Object.assign({},opts); delete o.mode;
+      o.headers=Object.assign({'Authorization':'Bearer '+t},base);
+      return fetch('https://www.googleapis.com'+path,o); };
+    let t=await getToken(mode);
+    let r=await send(t);
+    if(r.status===401){
+      clearToken(); authState='expired';
+      t=await getToken(mode==='user'?'user':'silent');
+      r=await send(t);
+    }
+    return r;
+  }
+  async function api(path,opts){
+    const r=await dapi(path,opts);
     if(!r.ok) throw new Error('Drive '+r.status);
     return r;
   }
   async function findFile(){
     const st=await state();
     if(st.fileId){
-      const t=await getToken(false);
-      const r=await fetch('https://www.googleapis.com/drive/v3/files/'+st.fileId+'?fields=id,modifiedTime',
-        {headers:{Authorization:'Bearer '+t}});
+      const r=await dapi('/drive/v3/files/'+encodeURIComponent(st.fileId)+'?fields=id,modifiedTime');
       if(r.ok){ const j=await r.json(); return {id:j.id,modifiedTime:j.modifiedTime}; }
       if(r.status===404||r.status===403){ await setState({fileId:''}); }
       else throw new Error('Drive '+r.status);
@@ -627,7 +724,6 @@ const Sync=(function(){
     const r=await api('/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:form});
     const j=await r.json(); await setState({fileId:j.id}); return j.id;
   }
-
   /* ---------- merge ---------- */
   const KEY={students:'StudentID',followups:'FollowUpID',groups:'GroupID',archives:'id'};
   function merge(a,b){
@@ -678,6 +774,8 @@ const Sync=(function(){
     if(!enabled()) throw new Error('مش مفعّلة');
     if(!opts.force && lastRunAt && (now()-lastRunAt)<45000) return await state();
     if(inflight) return inflight;
+    const prevMode=runMode;
+    runMode=opts.mode||'silent';
     lastRunAt=now();
     inflight=(async()=>{
       await DB.stampAll();
@@ -704,7 +802,7 @@ const Sync=(function(){
       return await setState({lastAt:new Date().toISOString(),ok:true,msg:d.changed?('نزلت '+d.pulled+' تغيير'):'كله متزامن',pulled:d.pulled});
     })();
     try{ return await inflight; }
-    finally{ inflight=null; }
+    finally{ inflight=null; runMode=prevMode; }
   }
   function schedule(ms){
     if(!enabled()) return;
@@ -724,16 +822,21 @@ const Sync=(function(){
       DB.__syncHooked=true;
     }
   }
+  /* الدخول بيتعمل مرة واحدة بس. بعد كده البرنامج بيدخل لوحده بالتوكن المحفوظ. */
   async function connect(){
-    await getToken(true);
-    const s=await run();
+    try{ localStorage.removeItem(OUT_KEY); }catch(e){}
+    const t=await getToken('user');
+    await noteEmail(t);
+    const s=await run({force:true, mode:'user'});
     hookAuto();
     return s;
   }
   async function disconnect(){
-    try{ if(token&&google&&google.accounts&&google.accounts.oauth2) google.accounts.oauth2.revoke(token,()=>{}); }catch(e){}
-    token=''; tokenExp=0;
-    await setState({lastAt:'',ok:false,msg:'مفصولة'});
+    try{ if(token&&window.google&&google.accounts&&google.accounts.oauth2) google.accounts.oauth2.revoke(token,()=>{}); }catch(e){}
+    clearAuth();
+    try{ localStorage.setItem(OUT_KEY,'1'); }catch(e){}
+    authState='off';
+    await setState({lastAt:'',ok:false,msg:'مسجل خروج'});
   }
   async function undoLast(){
     const prev=(await DB.get('meta','syncPrev'))||null;
@@ -742,11 +845,17 @@ const Sync=(function(){
     if(typeof loadAll==='function') await loadAll();
     return true;
   }
-  return {enabled,run,connect,disconnect,schedule,hookAuto,state,undoLast,merge,diff,CLIENT_ID};
+  /* حالة الدخول للواجهة */
+  function auth(){
+    return {connected: !!(email||tokenValid()), email:email||'', valid:tokenValid(),
+      signedOut:signedOut(), state:authState, expiresAt:tokenExp||0};
+  }
+  return {enabled,run,connect,disconnect,schedule,hookAuto,state,undoLast,merge,diff,CLIENT_ID,auth,getToken};
 })();
 
 </script>
-<script src="sync.js"></script>
+<script src="exams-data.js"></script>
+<script src="exams-lib.js"></script>
 <script>
 'use strict';
 /* The Infinity Series - مجموعة إدارة المجموعات */
@@ -1048,6 +1157,7 @@ function route(){
   if(parts[0]==='archived') return viewArchived();
   if(parts[0]==='session') return viewSessionPicker();
   if(parts[0]==='search') return viewSearch();
+  if(parts[0]==='exams') return viewExams(parts.slice(1));
   if(parts[0]==='more') return viewMore();
   if(parts[0]==='archive'&&parts[1]) return viewArchive(parts[1]);
   if(!S.students.length) return viewWelcome();
@@ -1926,6 +2036,12 @@ function viewMore(){
       <div class="stat"><div class="k">سجلات المتابعة</div><div class="v">${counts.followups}</div></div>
       <div class="stat"><div class="k">آخر حصة</div><div class="v" style="font-size:15px">${lastAll?fmtDateFull(lastAll):'—'}</div></div>
     </div>
+    <div class="section"><span class="dot"></span><h2>مكتبة الامتحانات</h2></div>
+    <a class="card gcard" href="#/exams">
+      <div class="gcount"><b>${(window.EXAM&&EXAM.ar?EXAM.ar((window.EXAMS_DATA&&EXAMS_DATA.files?EXAMS_DATA.files.length:0)):(window.EXAMS_DATA&&EXAMS_DATA.files?EXAMS_DATA.files.length:0))}</b><small>امتحان</small></div>
+      <div class="gmain"><div class="gname">مكتبة الامتحانات</div><div class="gmeta"><span>الترم الأول · مرحلة ← صف ← وحدة</span></div></div>
+      <svg class="chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+    </a>
     <div class="section"><span class="dot"></span><h2>التصدير والنسخ الاحتياطي</h2></div>
     <div class="card">
       <div class="tiny mut" style="margin-bottom:10px">نزّل الملفات على الموبايل، وافتحها في Excel أو Google Sheets. النسخة الاحتياطية (JSON) ترجّع كل حاجة على أي جهاز تاني.</div>
@@ -2035,14 +2151,19 @@ function renderSyncCard(){
     return;
   }
   Sync.state().then(st=>{
-    const on=!!(st&&st.lastAt);
+    const a=Sync.auth();
+    const on=!!(a.connected || (st&&st.lastAt));
+    const needAuth=!a.signedOut && (a.state==='expired'||a.state==='failed');
     el.innerHTML=on
-      ? `<div class="kv"><span class="mut">آخر مزامنة</span><b>${esc(fmtWhen(st.lastAt))}</b></div>
+      ? `<div class="kv"><span class="mut">الحساب</span><b>${esc(a.email||'متصل بجوجل')}</b></div>
+         <div class="kv"><span class="mut">آخر مزامنة</span><b>${esc(fmtWhen(st.lastAt))}</b></div>
          <div class="tiny mut" style="margin-top:6px">${esc(st.msg||'')}</div>
-         <button class="btn btn-block" style="margin-top:9px" id="syncnow">زامن دلوقتي</button>
+         ${needAuth?`<div class="warnline" style="margin-top:9px">جوجل محتاج تأكيد الدخول مرة واحدة — هيدخل على نفس الحساب من غير ما تختاره.</div>
+         <button class="btn btn-block" style="margin-top:9px" id="syncreauth">أكّد الدخول بجوجل</button>`:''}
+         <button class="btn ${needAuth?'btn-ghost':'btn-block'} btn-block" style="margin-top:9px" id="syncnow">زامن دلوقتي</button>
          <button class="btn btn-ghost btn-block" style="margin-top:8px" id="syncundo">رجّع الحالة اللي قبل آخر مزامنة</button>
-         <button class="btn btn-ghost btn-block" style="margin-top:8px;color:var(--brick);border-color:#e7cfcb" id="syncoff">افصل الحساب</button>`
-      : `<div class="tiny mut" style="margin-bottom:9px">سجّل دخول مرة واحدة بحساب جوجل، والبرنامج هيحفظ شغلك لوحده على الموبايل واللابتوب.</div>
+         <button class="btn btn-ghost btn-block" style="margin-top:8px;color:var(--brick);border-color:#e7cfcb" id="syncoff">تسجيل خروج من جوجل</button>`
+      : `<div class="tiny mut" style="margin-bottom:9px">سجّل دخول مرة واحدة بحساب جوجل — بعد كده البرنامج بيدخل لوحده كل مرة من غير ما يسألك تختار الحساب.</div>
          <button class="btn btn-block" id="syncon">سجّل دخول بجوجل</button>
          <div class="tiny mut" style="margin-top:8px">الإذن محدود: ملف واحد جوه مجلد البرنامج المخفي — مش بيشوف أي ملف تاني في الدرايف.</div>`;
     const on1=$('#syncon'); if(on1) on1.addEventListener('click',async()=>{
@@ -2050,9 +2171,14 @@ function renderSyncCard(){
       try{ await Sync.connect(); toast('اتصلت — المزامنة شغالة'); route(); }
       catch(e){ on1.disabled=false; on1.textContent='سجّل دخول بجوجل'; toast('مقدرتش أسجل: '+(e&&e.message||'')); }
     });
+    const re1=$('#syncreauth'); if(re1) re1.addEventListener('click',async()=>{
+      re1.disabled=true; re1.textContent='بيدخل…';
+      try{ await Sync.connect(); toast('دخلت — المزامنة شغالة'); route(); }
+      catch(e){ re1.disabled=false; re1.textContent='أكّد الدخول بجوجل'; toast('مقدرتش أدخل: '+(e&&e.message||'')); }
+    });
     const now1=$('#syncnow'); if(now1) now1.addEventListener('click',async()=>{
       now1.disabled=true; now1.textContent='بيزامن…';
-      try{ const r=await Sync.run({force:true}); toast(r&&r.msg||'تم'); route(); }
+      try{ const r=await Sync.run({force:true, mode:'user'}); toast(r&&r.msg||'تم'); route(); }
       catch(e){ now1.disabled=false; now1.textContent='زامن دلوقتي'; toast('فشلت: '+(e&&e.message||'')); }
     });
     const un1=$('#syncundo'); if(un1) un1.addEventListener('click',async()=>{
@@ -2060,7 +2186,8 @@ function renderSyncCard(){
         onConfirm:async()=>{ const ok=await Sync.undoLast(); toast(ok?'رجع':'مفيش نسخة'); route(); }});
     });
     const off1=$('#syncoff'); if(off1) off1.addEventListener('click',async()=>{
-      await Sync.disconnect(); toast('فصلت الحساب'); route();
+      confirmSheet({title:'تسجيل خروج',hint:'هيفصل حساب جوجل عن الجهاز ده. بيانات الطلبة والحضور اللي على الجهاز مش هتتمسح.',message:'متأكد؟',confirmLabel:'اخرج',
+        onConfirm:async()=>{ await Sync.disconnect(); toast('خرجت من جوجل'); route(); }});
     });
   });
 }
@@ -2160,7 +2287,8 @@ async function boot(){
     route();
     window.__ready=true;
     setTimeout(()=>{ checkStorageWarn().catch(()=>{}); },2500);
-    if(Sync.enabled()){ Sync.hookAuto(); setTimeout(()=>{ Sync.run().catch(()=>{}); },3000); }
+    if(Sync.enabled()){ Sync.hookAuto();
+      setTimeout(()=>{ Sync.run().catch(()=>{}).then(()=>{ if((location.hash||'').startsWith('#/more')) renderSyncCard(); }); },3000); }
   }catch(err){
     view.innerHTML='<div class="empty">تعذّر فتح قاعدة البيانات على المتصفح ده.<br><span class="tiny">'+esc(err&&err.message||err)+'</span></div>';
   }
